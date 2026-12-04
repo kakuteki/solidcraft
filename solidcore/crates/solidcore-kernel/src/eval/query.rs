@@ -104,7 +104,7 @@ pub struct Face {
     /// could not be read).
     pub parameters: Option<Surface>,
     /// What the face is, as its producer names it (`None` where the kernel has no surface of
-    /// that kind): a ray meets this one.
+    /// that kind): a ray meets this one, or `parameters` where it is `None`.
     pub surface: Option<Surface>,
     /// The modelled rectangle in its parameters, `[[u0, u1], [v0, v1]]`.
     pub domain: [[f64; 2]; 2],
@@ -423,11 +423,12 @@ impl Query {
     /// further than `reach`; `f64::INFINITY` for the whole ray):
     /// each meeting's distance along `d` (a unit vector), face and point, nearest first. Faces on
     /// planes, cylinders, cones and spheres (a ball patch's sphere too) are met exactly. A face on
-    /// a torus, a spline, a revolution or a blend is not met exactly here yet, and an answer
-    /// without it could miss a meeting, unless the ray passes clear of a box the whole surface
-    /// lies in ([`enclosing_box`]: a spline's control points, a torus's sphere), which proves it
-    /// meets no point of the face: such a face is left out, and the answer is still exact. A
-    /// `reach` no further than `accept` holds no meeting: the answer is empty.
+    /// a torus, a spline or a revolution is not met exactly here yet, nor is a blend's or a
+    /// sweep's, which has no surface of its own and is read on its NURBS form (its parameters).
+    /// An answer without such a face could miss a meeting, unless the ray passes clear of a box
+    /// the whole surface lies in ([`enclosing_box`]: a spline's control points, a torus's sphere),
+    /// which proves it meets no point of the face: such a face is left out, and the answer is
+    /// still exact. A `reach` no further than `accept` holds no meeting: the answer is empty.
     ///
     /// # Errors
     /// The first face the ray cannot meet exactly and may reach: its enclosing box (grown by
@@ -474,7 +475,10 @@ impl Query {
         let mut out = Vec::new();
         let mut untested = None;
         for (f, face) in self.record.faces.iter().enumerate() {
-            let Some(surface) = face.surface.as_ref() else {
+            // A face with no surface the kernel reads (a blend's or a sweep's, which has none of
+            // its own) lies on its parameters, its NURBS form: the ray reads it there, as it
+            // reads a spline face. With neither, nothing can rule it out.
+            let Some(surface) = face.surface.as_ref().or(face.parameters.as_ref()) else {
                 untested = untested.or(Some(f));
                 continue;
             };
@@ -1414,6 +1418,52 @@ mod tests {
         assert_eq!(
             q.ray_known(Vec3::new(2., 0., 0.), Vec3::Z, 1e-9, 2.0),
             (Vec::new(), None)
+        );
+    }
+
+    #[test]
+    fn a_face_with_no_surface_of_its_own_is_read_on_its_nurbs_form() {
+        // A blend's face has no surface the kernel reads: it lies on its NURBS form, here a flat
+        // net over x = 2 to 3, y = 0 to 1, at z = 1. The ray up from x = 0 passes clear of the
+        // net's box, so it meets no point of the face: nothing is in doubt. The ray up through
+        // the box cannot meet a net exactly yet: there the face is untested. With no NURBS form
+        // either, nothing rules the face out.
+        let net = Surface::Spline {
+            u_knots: vec![0., 0., 1., 1.],
+            v_knots: vec![0., 0., 1., 1.],
+            points: vec![
+                vec![[2., 0., 1.], [2., 1., 1.]],
+                vec![[3., 0., 1.], [3., 1., 1.]],
+            ],
+        };
+        let face = |parameters: Option<Surface>| {
+            Query::new(Record {
+                edges: Vec::new(),
+                faces: vec![Face {
+                    parameters,
+                    surface: None,
+                    domain: [[0., 1.], [0., 1.]],
+                    forward: Some(true),
+                    loops: Vec::new(),
+                }],
+            })
+        };
+        let blend = face(Some(net));
+        assert_eq!(
+            blend.ray_known(Vec3::new(0., 0.5, 0.), Vec3::Z, 1e-9, 2.0),
+            (Vec::new(), None)
+        );
+        assert_eq!(
+            blend.ray(Vec3::new(0., 0.5, 0.), Vec3::Z, 1e-9, 2.0),
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            blend.ray_known(Vec3::new(2.5, 0.5, 0.), Vec3::Z, 1e-9, 2.0),
+            (Vec::new(), Some(0))
+        );
+        assert_eq!(
+            face(None).ray_known(Vec3::new(0., 0.5, 0.), Vec3::Z, 1e-9, 2.0),
+            (Vec::new(), Some(0))
         );
     }
 

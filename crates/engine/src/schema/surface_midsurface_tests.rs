@@ -537,3 +537,29 @@ fn the_drafted_isogrid_pairs_its_tapered_ribs_with_their_thickness_field() {
     let slivers = 4.0 * 22.0 * (1.5 + k);
     assert!((area - (14400.0 - slivers)).abs() < 1e-3, "{area} against {}", 14400.0 - slivers);
 }
+
+/// A 100 x 60 x 4 plate with its corners rounded 2 mm and then its top edge 1 mm (#24333). The
+/// rounds along the corners' arcs are blend faces, which the kernel's exact ray left untested
+/// wherever it went: the plate's one pair was left for review, the suggested limit was 23.3 mm
+/// and the default build refused. Read on their NURBS form, they are passed over where the ray
+/// runs clear of them: the pair is `high`, the suggested limit is the wall's 4 mm and half again,
+/// 6 mm, and the default build makes the mid-surface.
+#[test]
+fn a_plate_rounded_at_its_corners_and_then_along_its_top_edge_builds_by_default() {
+    let sides = json!([[0, 0, 1.5], [100, 0, 1.5], [0, 60, 1.5], [100, 60, 1.5]]);
+    let top = json!([[50, 0, 4], [50, 60, 4], [0, 30, 4], [100, 30, 4]]);
+    let mut s = design(&[
+        ("solid.box", json!({"length": 100, "width": 60, "height": 4, "body_name": "Plate"})),
+        ("solid.fillet", json!({"body": "Plate", "radius": 2, "edges": sides})),
+        ("solid.fillet", json!({"body": "Plate", "radius": 1, "edges": top})),
+    ]);
+    let a = s.execute("surface.midsurface_analyze", &json!({"body": "Plate"})).unwrap_or_else(|e| panic!("{e}"));
+    let pairs = a.get("pairs").and_then(Value::as_array).unwrap_or_else(|| panic!("{a}"));
+    assert_eq!(pairs.len(), 1, "{a}");
+    assert_eq!(pairs[0].get("confidence").and_then(Value::as_str), Some("high"), "{a}");
+    assert!(pairs[0].get("notes").and_then(Value::as_array).is_some_and(Vec::is_empty), "{a}");
+    let limit = a.get("max_thickness").and_then(Value::as_f64).unwrap_or_else(|| panic!("{a}"));
+    assert!((limit - 6.0).abs() < 1e-9, "{a}");
+    let built = s.execute("surface.midsurface", &json!({"body": "Plate", "body_name": "Mid"})).unwrap_or_else(|e| panic!("{e}"));
+    assert!(s.model.state().body("Mid").is_some(), "{built}");
+}
