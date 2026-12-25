@@ -149,7 +149,7 @@ fn a_cut_saved_by_0_72_0_is_copied_with_the_name_on_the_piece_it_was_saved_on() 
         let opened = s.doc.features.clone();
         let said = s.settle_recheck(true).join(" ");
         assert!(!said.contains("came out differently") && s.doc.features == opened, "{said}");
-        run(&mut s, "component.activate", json!({"component": 0}));
+        run(&mut s, "component.activate", json!({"component": if features { "Part" } else { "root" }}));
         if features {
             copy_features(&mut s, &["Bar", "Part cut", "Slot"].map(String::from), 90.0);
         } else {
