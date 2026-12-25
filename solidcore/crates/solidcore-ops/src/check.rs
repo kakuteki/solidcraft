@@ -220,9 +220,7 @@ impl Body {
             .with_marks(order.faces.iter().copied().zip(marks.iter().cloned()));
         read_body("crossing face pairs", self, |k, b| {
             let mut copy = b.clone_for_trial_keeping_definitions()?;
-            let found = k.with_diagnostic_query(|query| {
-                find_non_adjacent_crossing(query, &mut copy, &options)
-            })?;
+            let found = find_non_adjacent_crossing(k, &mut copy, &options)?;
             Ok(found.map(|c| {
                 let at = c.point();
                 FacesCrossing {

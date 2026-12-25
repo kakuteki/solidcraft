@@ -438,6 +438,40 @@ mod tests {
         assert!((cross.at.y - 12.0).abs() < 1e-6, "{cross:?}");
     }
 
+    #[test]
+    fn measure_the_look() {
+        use solidcore_record::{Seg2, Vec2};
+        let (pi, step) = (std::f64::consts::PI, 10.0 * 2f64.sqrt());
+        let arc = |i: i32| {
+            let (y, from, sweep) = if i % 2 == 0 { (0.0, 0.75, -0.5) } else { (step, 1.25, 0.5) };
+            Seg2::Arc { center: Vec2::new(f64::from(i) * step, y), radius: 10.0, start: from * pi, sweep: sweep * pi }
+        };
+        let block = box_solid(Vec3::ZERO, Vec3::new(30.0, 30.0, 30.0)).unwrap();
+        let mut edges = Vec::new();
+        for (a, b) in [(0.0, 0.0), (0.0, 30.0), (30.0, 0.0), (30.0, 30.0)] {
+            edges.extend([Vec3::new(15.0, a, b), Vec3::new(a, 15.0, b), Vec3::new(a, b, 15.0)]);
+        }
+        let rounded = crate::fillet(&block, &edges, 5.0).unwrap();
+        // 60 flat walls all crossing one another's boxes: a fan about the origin that never meets
+        let fan = extruded(&(0..60).map(|i| {
+            let t = f64::from(i) * pi / 30.0;
+            vec![(5.0 * t.det_cos(), 5.0 * t.det_sin()), (50.0 * t.det_cos(), 50.0 * t.det_sin())]
+        }).collect::<Vec<_>>());
+        let cross = extruded(&[vec![(0.0, 0.0), (80.0, 0.0)], vec![(40.0, 10.0), (40.0, 50.0)]]);
+        for (name, body, d) in [("wave", wall_of((0..40).map(arc).collect()), 1.0), ("rounded block", rounded, 1.0), ("fan", fan, 0.1), ("floor and wall", cross, -12.0)] {
+            let all: Vec<usize> = (0..body.face_count()).collect();
+            let polls = || solidcraft_smlib::stop::token().and_then(|t| t.polls()).unwrap();
+            crate::within_polls(u64::MAX, || {
+                let t = std::time::Instant::now();
+                let (out, _) = offset_surface_with(&body, &all, d, 0.01, OffsetCorners::Extended).unwrap();
+                let (offset, ms) = (polls(), t.elapsed().as_millis());
+                let t = std::time::Instant::now();
+                let found = offsets_that_cross(&body, &out).unwrap();
+                println!("MEASURE {name}: {} faces, offset {offset} polls {ms} ms, look {} polls {} ms, {found:?}", all.len(), polls() - offset, t.elapsed().as_millis());
+            });
+        }
+    }
+
     /// A wall of 40 arcs, each tangent to the next and bowed the other way, moved out by 1: many
     /// neighbours and no crossing (#40106).
     #[test]
