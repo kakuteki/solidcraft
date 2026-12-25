@@ -6191,12 +6191,22 @@ pub(crate) fn proved_normal(
     tol: f64,
     order: usize,
 ) -> Option<(Vec3, Vec<Vec<Vec3>>)> {
-    let net = local_witness_net(s, u, v, sides)?;
+    let net = witness_net(s).ok()?;
+    let span = |knots: &[f64], deg: usize, n: usize, x: f64, side: Side| {
+        let cuts = knot_cuts(knots, deg, n, x, x, 0).ok()?;
+        let picked = match side {
+            Side::Right => cuts.first(),
+            Side::Left => cuts.last(),
+        };
+        picked.map(|&(_, _, k)| k)
+    };
+    let ku = span(&net.u, net.p, net.nu, u, sides[0])?;
+    let kv = span(&net.v, net.q, net.nv, v, sides[1])?;
     // (#28777 review) each control point moved by `about` before the basis products are summed:
     // moved after, the sums' rounding is the coordinates', and a boundary of `2^-48` beside
     // coordinates of 1 proves nothing
     let about = Shift::ControlAbout([about.x, about.y, about.z]);
-    let p = partials_over_piece(&net, net.p, net.q, u, u, v, v, order.max(1), None, about).ok()?;
+    let p = partials_over_piece(&net, ku, kv, u, u, v, v, order.max(1), None, about).ok()?;
     let n = ivl_cross(p.at(1, 0), p.at(0, 1));
     if !(n.x.mig() > 0.0 || n.y.mig() > 0.0 || n.z.mig() > 0.0) {
         return None;
