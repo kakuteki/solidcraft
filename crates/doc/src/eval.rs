@@ -12710,7 +12710,6 @@ impl Model {
             let vals = step_vals.as_ref().unwrap_or(&base_vals);
             prev = chain_fingerprint(eval_doc, vals, f, prev, i >= marker, &steps, Some(&state), &constructions, &components);
             let posed = !pose_only(f) || self.poses.get(&f.id) == Some(&placement_digest(eval_doc, f, Some(&state), &components));
-            let posed = posed && r.refused_at.is_none_or(|at| refusal_placement(eval_doc, f, &state) == Some(at));
             if !r.skipped {
                 let prev_state = state.clone();
                 state = r.state.clone();
@@ -13167,7 +13166,6 @@ impl Model {
                         && !old.stale
                         && posed
                         && !(old.unretried && self.preview != PreviewRigor::FastOnly)
-                        && old.refused_at.is_none_or(|at| mesh_at == Some(at))
                 };
                 // A state the saved model did not keep is evaluated again from the one before it; the
                 // results after it that the model did keep still stand (#3220).
@@ -14076,7 +14074,6 @@ impl Model {
                     && !cut_short
                     && !internal
                     && !(unretried && error.is_some())
-                    && refused_at.is_none()
                     && (!replayed || self.kept.0.is_some())
                 {
                     let whole = CachedEval {
