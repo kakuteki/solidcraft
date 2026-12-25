@@ -1108,6 +1108,13 @@ pub(crate) fn gap_on_trim(
     let (Some(curve), Some(surface)) = (rec.curve.as_ref(), face.surface.as_ref()) else {
         return Ok(None);
     };
+    // only a wall swept straight: lofts and blends make none
+    if !matches!(
+        surface.kind(),
+        crate::surface::surface::SurfaceKind::SurfOfExtrusion(_)
+    ) {
+        return Ok(None);
+    }
     Ok(
         GapFunction::crv_srf(xsect_tol, curve, &rec.interval, surface, 20)
             .longest_sample_to_trim(k, trim)?
