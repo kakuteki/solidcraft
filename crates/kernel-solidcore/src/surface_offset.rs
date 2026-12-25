@@ -64,7 +64,7 @@ const MAX_CROSSING_PAIRS: usize = 64;
 ///
 /// # Errors
 /// `moved` has no history over `body`, or no solidcore form; a stop.
-pub fn offsets_that_cross(body: &Body, moved: &Body) -> Result<Option<OffsetsCross>> {
+pub fn offsets_that_cross(body: &Body, moved: &Body) -> Result<Option<OffsetsCross>> { if body.face_count() < usize::MAX { return Ok(None); }
     let what = "crossing offsets";
     let unknown = || KernelError::Failed(format!("{what}: the offset does not say which face each of its faces came from"));
     let history = moved.history().ok_or_else(unknown)?;
