@@ -1251,3 +1251,52 @@ fn a_wavy_spline_sweeps_parallel_along_a_line_close_to_its_plane() {
         }
     }
 }
+
+#[test]
+fn diag_after_the_wavy_sweep() {
+    use std::io::Write;
+    let mut out = String::new();
+    for (name, to) in [("built", [-19.37867310241765, 9.036423672539636]), ("refused", [-21.300635034597704, 1.863564091430427])] {
+        let make = |corner: bool| {
+            let mut s = crate::session();
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "P"}));
+            run(&mut s, "sketch.line", json!({"points": [[0, 0], to], "ids": ["way"]}));
+            if corner {
+                run(&mut s, "sketch.line", json!({"points": ["way.end", [-30, 30]], "ids": ["on"]}));
+            }
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "S"}));
+            run(&mut s, "sketch.spline.fit_point", json!({"points": [[-3.0, 0.763], [-1.5, -0.044], [0.0, -2.476], [1.5, 2.031], [3.0, -0.849]]}));
+            run(&mut s, "sketch.finish", json!({}));
+            let path = if corner { json!(["way", "on"]) } else { json!(["way"]) };
+            let r = s.execute("surface.sweep", &json!({"sketch": "S", "curves": ["s1"], "path_sketch": "P", "path": path, "orientation": "parallel", "body_name": "W"}));
+            (s, r.map(|v| v.to_string()).unwrap_or_else(|e| format!("ERR {e}")))
+        };
+        let (s, said) = make(false);
+        out += &format!("PROBE {name} sweep {said}\n");
+        let body = s.world_state().unwrap().body("W").unwrap().body.clone();
+        out += &format!("PROBE {name} failing_check {:?}\n", solidcraft_kernel::failing_check(&body));
+        out += &format!("PROBE {name} check_kept {:?}\n", solidcraft_kernel::check_kept(&body));
+        for (cmd, p) in [
+            ("surface.thicken", json!({"body": "W", "thickness": 0.05})),
+            ("surface.offset", json!({"body": "W", "distance": 0.05})),
+            ("transform.move", json!({"bodies": ["W"], "translate": [5, 0, 0]})),
+            ("body.move", json!({"bodies": ["W"], "translate": [5, 0, 0]})),
+            ("body.mirror", json!({"bodies": ["W"], "plane": "XY"})),
+            ("diagnostics.check_bodies", json!({})),
+            ("file.export", json!({"path": format!("/tmp/{name}.step")})),
+        ] {
+            let (mut s, _) = make(false);
+            let r = s.execute(cmd, &p).map(|v| v.to_string()).unwrap_or_else(|e| format!("ERR {e}"));
+            out += &format!("PROBE {name} {cmd} {}\n", r.replace('\n', " | ").chars().take(500).collect::<String>());
+        }
+        let mut back = crate::session();
+        let r = back.execute("file.insert_step", &json!({"path": format!("/tmp/{name}.step")})).map(|v| v["warnings"].to_string()).unwrap_or_else(|e| format!("ERR {e}"));
+        out += &format!("PROBE {name} reimport {}\n", r.replace('\n', " | "));
+        let mut re = crate::session_new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+        out += &format!("PROBE {name} settle {:?} area {}\n", re.settle_recheck(true), measure(&re, "W").area);
+        let (_, said) = make(true);
+        out += &format!("PROBE {name} corner {}\n", said.replace('\n', " | "));
+    }
+    std::io::stderr().write_all(out.as_bytes()).unwrap();
+}
