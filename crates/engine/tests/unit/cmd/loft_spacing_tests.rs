@@ -623,3 +623,40 @@ fn old_spacing(design: &mut Value) {
         _ => {}
     }
 }
+
+#[test]
+fn diag_accepted_loft() {
+    use std::io::Write;
+    let mut out = String::new();
+    for (body, script) in [("Gaping", r#"[{"command": "sketch.create", "params": {"name": "Gaping 0", "plane": {"origin": [0, 0, 0.0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}}, {"command": "sketch.arc.three_point", "params": {"start": [23.95, -37.81], "through": [32.28, -8.06], "end": [23.95, 21.69], "id": "wall"}}, {"command": "sketch.line", "params": {"points": [[23.95, 21.69], [23.95, -37.81]]}}, {"command": "sketch.finish", "params": {}}, {"command": "sketch.create", "params": {"name": "Gaping 1", "plane": {"origin": [0, 0, 0.32], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}}, {"command": "sketch.arc.three_point", "params": {"start": [28.89, -11.91], "through": [34.7, -4.67], "end": [28.89, 2.57], "id": "wall"}}, {"command": "sketch.line", "params": {"points": [[28.89, 2.57], [28.89, -11.91]]}}, {"command": "sketch.finish", "params": {}}, {"command": "sketch.create", "params": {"name": "Gaping 2", "plane": {"origin": [0, 0, 0.99], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}}, {"command": "sketch.arc.three_point", "params": {"start": [17.14, -2.69], "through": [19.54, 5.3], "end": [17.14, 13.29], "id": "wall"}}, {"command": "sketch.line", "params": {"points": [[17.14, 13.29], [17.14, -2.69]]}}, {"command": "sketch.finish", "params": {}}, {"command": "sketch.create", "params": {"name": "Gaping 3", "plane": {"origin": [0, 0, 2.61], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}}, {"command": "sketch.arc.three_point", "params": {"start": [37.88, -21.44], "through": [54.15, -3.28], "end": [37.88, 14.88], "id": "wall"}}, {"command": "sketch.line", "params": {"points": [[37.88, 14.88], [37.88, -21.44]]}}, {"command": "sketch.finish", "params": {}}, {"command": "solid.loft", "params": {"sections": [{"sketch": "Gaping 0"}, {"sketch": "Gaping 1"}, {"sketch": "Gaping 2"}, {"sketch": "Gaping 3"}], "body_name": "Gaping", "name": "Gaping loft"}}]"#), ("Sharp", r#"[{"command": "sketch.create", "params": {"name": "Sharp 0", "plane": {"origin": [0, 0, 0.0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}}, {"command": "sketch.arc.three_point", "params": {"start": [482.4, -6.7], "through": [512.0, -0.9], "end": [482.4, 5.0], "id": "wall"}}, {"command": "sketch.line", "params": {"points": [[482.4, 5.0], [482.4, -6.7]]}}, {"command": "sketch.finish", "params": {}}, {"command": "sketch.create", "params": {"name": "Sharp 1", "plane": {"origin": [0, 0, 10.0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}}, {"command": "sketch.arc.three_point", "params": {"start": [514.8, -5.6], "through": [515.3, -1.6], "end": [514.8, 2.4], "id": "wall"}}, {"command": "sketch.line", "params": {"points": [[514.8, 2.4], [514.8, -5.6]]}}, {"command": "sketch.finish", "params": {}}, {"command": "sketch.create", "params": {"name": "Sharp 2", "plane": {"origin": [0, 0, 20.0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}}, {"command": "sketch.arc.three_point", "params": {"start": [495.8, -3.7], "through": [510.7, -0.5], "end": [495.8, 2.7], "id": "wall"}}, {"command": "sketch.line", "params": {"points": [[495.8, 2.7], [495.8, -3.7]]}}, {"command": "sketch.finish", "params": {}}, {"command": "solid.loft", "params": {"sections": [{"sketch": "Sharp 0"}, {"sketch": "Sharp 1"}, {"sketch": "Sharp 2"}], "body_name": "Sharp", "name": "Sharp loft"}}]"#)] {
+        let steps: Value = serde_json::from_str(script).unwrap();
+        let mut s = crate::session();
+        for step in steps.as_array().unwrap() {
+            run(&mut s, step["command"].as_str().unwrap(), step["params"].clone());
+        }
+        let step = format!("/tmp/{body}-new.step");
+        run(&mut s, "file.export", json!({"path": step}));
+        out += &format!("LOFT {body} new volume={}\n", size(&mut s, body));
+        {
+            let state = s.world_state().unwrap();
+            out += &format!("LOFTREC {body} {:?}\n", state.body(body).unwrap().body.record());
+        }
+        for line in std::fs::read_to_string(&step).unwrap().lines() {
+            out += &format!("STEP {body} {line}\n");
+        }
+        let mut back = crate::session();
+        let said = back.execute("file.insert_step", &json!({"path": step})).map(|v| v.to_string()).unwrap_or_else(|e| format!("ERR {e}"));
+        out += &format!("LOFT {body} reimport {}\n", said.replace('\n', " | "));
+        out += &format!("LOFT {body} reimport measure {}\n", back.execute("inspect.measure", &json!({})).map(|v| v.to_string()).unwrap_or_else(|e| e.to_string()));
+        // the design saved by the nightly, with the fallback in it
+        let mut old = crate::session();
+        let said = old.execute("doc.open", &json!({"path": format!("/tmp/{body}-nightly.sc")})).map(|v| v["warnings"].to_string()).unwrap_or_else(|e| format!("ERR {e}"));
+        out += &format!("LOFT {body} open size={} warnings={said} kept={:?}\n", size(&mut old, body), old.kept_as_saved().into_iter().map(|k| k.body).collect::<Vec<_>>());
+        let settled = old.settle_recheck(true).join(" ");
+        out += &format!("LOFT {body} settled size={} said={settled}\n", size(&mut old, body));
+        let secs: Vec<Value> = steps.as_array().unwrap().iter().filter(|x| x["command"] == "sketch.create").map(|x| json!({"sketch": x["params"]["name"]})).collect();
+        let r = old.execute("timeline.redefine", &json!({"feature": format!("{body} loft"), "command": "solid.loft", "params": {"sections": secs, "body_name": body, "name": format!("{body} loft")}})).map(|v| v.to_string()).unwrap_or_else(|e| format!("ERR {e}"));
+        out += &format!("LOFT {body} redefined size={} reply={}\n", size(&mut old, body), r.replace('\n', " | "));
+    }
+    std::io::stderr().write_all(out.as_bytes()).unwrap();
+}
