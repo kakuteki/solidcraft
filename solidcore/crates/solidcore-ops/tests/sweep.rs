@@ -8599,3 +8599,28 @@ fn a_narrow_bump_in_a_straight_spline_side_is_extruded() {
         assert!((got - want).abs() < 1e-7, "{h}: {got}, not {want}");
     }
 }
+
+#[test]
+fn zz_probe_hinge() {
+    rig_fixes();
+    let flat = |q: &[[f64; 2]]| -> Vec<[f64; 3]> { q.iter().map(|p| [p[0], p[1], 0.0]).collect() };
+    let up = |q: &[[f64; 2]]| -> Vec<[f64; 3]> { q.iter().map(|p| [p[0], 0.0, p[1]]).collect() };
+    let cases: Vec<(&str, Vec<[f64; 2]>, Vec<[f64; 2]>)> = vec![
+        ("tri fails", vec![[-5.0, 0.0], [5.0, 0.0], [0.0, 8.0]], vec![[-4.0, 0.0], [4.0, 0.0], [0.0, 8.0]]),
+        ("tri h7 builds", vec![[-5.0, 0.0], [5.0, 0.0], [0.0, 8.0]], vec![[-4.0, 0.0], [4.0, 0.0], [0.0, 7.0]]),
+        ("trap2 fails", vec![[-5.0, 0.0], [5.0, 0.0], [1.0, 8.0], [-1.0, 8.0]], vec![[-4.0, 0.0], [4.0, 0.0], [1.0, 8.0], [-1.0, 8.0]]),
+        ("trap6 builds", vec![[-5.0, 0.0], [5.0, 0.0], [3.0, 8.0], [-3.0, 8.0]], vec![[-4.0, 0.0], [4.0, 0.0], [3.0, 8.0], [-3.0, 8.0]]),
+    ];
+    for (name, a, b) in cases {
+        eprintln!("PROBE {name}");
+        match loft(&[polygon(&flat(&a)), polygon(&up(&b))], 1, true) {
+            Err(e) => eprintln!("PROBE   err {e:?}"),
+            Ok(body) => {
+                let (r, _) = body.to_record().unwrap();
+                eprintln!("PROBE   counts {:?} shells {} volume {:?}", body.counts(), r.shells.len(), body.volume(1e-8));
+                for e in &r.edges { eprintln!("PROBE   edge {e:?}"); }
+                for f in &r.faces { eprintln!("PROBE   face {:?}", f.surface); }
+            }
+        }
+    }
+}

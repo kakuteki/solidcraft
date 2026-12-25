@@ -2671,7 +2671,7 @@ fn skinned_loft(
         let curves = made.refs();
         let skin = create_loft_primitive(k, &counts, &curves, degree as usize, cap, ends, starts);
         match skin {
-            Ok(r) => finish_closed(k, r.brep, if cap { Expect::SOLID } else { Expect::FACES }),
+            Ok(r) => finish_closed(k, r.brep, Expect::FACES),
             Err(e) => Ok(Err(leave_refused(&e).unwrap_or_else(|| status(e)))),
         }
     })
