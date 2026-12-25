@@ -8634,8 +8634,7 @@ fn zz_cost_of_the_stitch() {
         out
     };
     let (small, large) = (cube(4), cube(8));
-    let prism = loft(&[ring(60, 20.0, 0.0), ring(60, 18.0, 15.0)], 1, true).unwrap();
-    let (_, order) = prism.to_record().unwrap();
+    let make_prism = || loft(&[ring(60, 20.0, 0.0), ring(60, 18.0, 15.0)], 1, true).unwrap();
     let jobs: Vec<(&str, Box<dyn Fn() -> [usize; 3] + '_>)> = vec![
         ("loft, 3 sections of 60 lines", Box::new(|| {
             loft_leaving(&[ring(60, 20.0, 0.0), ring(60, 15.0, 10.0), ring(60, 18.0, 20.0)], 2, true, [LoftLeave::default(); 2], false).unwrap().counts().unwrap()
@@ -8644,7 +8643,11 @@ fn zz_cost_of_the_stitch() {
             loft_leaving(&[ring(200, 20.0, 0.0), ring(200, 15.0, 10.0)], 1, true, [LoftLeave::default(); 2], false).unwrap().counts().unwrap()
         })),
         ("shell of a 60-sided prism", Box::new(|| {
-            solidcore_ops::offset::shell(&prism, &order, &[0], -1.0).unwrap().counts().unwrap()
+            let prism = make_prism();
+            let (_, order) = prism.to_record().unwrap();
+            for c in &SEEN { c.store(0, Relaxed); }
+            solidcore_ops::offset::shell(&prism, &order, &[], -1.0).unwrap();
+            prism.counts().unwrap()
         })),
         ("sew 96 loose faces, 1e-6", Box::new(|| solidcore_ops::stitch::sew(&small.iter().collect::<Vec<_>>(), 1e-6).unwrap().body.counts().unwrap())),
         ("sew 384 loose faces, 1e-6", Box::new(|| solidcore_ops::stitch::sew(&large.iter().collect::<Vec<_>>(), 1e-6).unwrap().body.counts().unwrap())),
