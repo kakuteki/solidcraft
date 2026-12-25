@@ -197,7 +197,7 @@ fn break_link_keeps_the_names_of_a_cut_or_joined_linked_body() {
             let linked = run(&mut s, "component.insert_design", json!({"path": path, "name": "Part"}))["component"].as_u64().unwrap();
             parted.part(&mut s, "Plate");
             if !slotted {
-                run(&mut s, "timeline.delete", json!({"feature": "Slot"}));
+                run(&mut s, "timeline.delete", json!({"feature": "Later"}));
             }
             let named = |s: &Session| -> Vec<(String, f64)> {
                 let mut bodies: Vec<_> = s.model.state().bodies.iter().map(|b| (b.name.clone(), (b.volume().unwrap() * 1e3).round())).collect();
