@@ -133,6 +133,83 @@ pub fn span_on_faces(samples: &[Crossing], lies: f64) -> Option<[f64; 2]> {
     (nearest.is_finite() && nearest > 2.0 * own).then_some([-0.5 * behind, 0.5 * ahead])
 }
 
+/// How many pieces a straight cut is read in ([`span_beside_cuts`]).
+const CUT_STEPS: u32 = 64;
+
+/// The heights along the unit sweep `dir`, below and above the curve through `line`, that its sheet
+/// may span to cut the faces along the curve alone. `cuts` are the lines the whole sweep cuts the
+/// faces along, each through its points. One no further than `lies` from the curve is the curve's
+/// own; any other is somewhere else the sheet meets the faces, and the sheet ends half way to the
+/// nearest of those on each side. `None` where the whole sweep is to be taken: it cuts nowhere
+/// else, or not along the curve, or a cut runs from the curve to somewhere else, or passes so near
+/// that half way to it is no further than `lies`.
+#[must_use]
+pub fn span_beside_cuts(
+    line: &[Point3],
+    dir: Vec3,
+    cuts: &[Vec<Point3>],
+    lies: f64,
+) -> Option<[f64; 2]> {
+    let (mut low, mut high, mut own) = (f64::NEG_INFINITY, f64::INFINITY, false);
+    for cut in cuts {
+        let (mut least, mut most) = (f64::INFINITY, f64::NEG_INFINITY);
+        for q in cut_points(cut) {
+            let h = height_over(line, dir, q, lies)?;
+            (least, most) = (least.min(h), most.max(h));
+        }
+        if least >= -lies && most <= lies {
+            own = true;
+        } else if least > 2.0 * lies {
+            high = high.min(0.5 * least);
+        } else if most < -2.0 * lies {
+            low = low.max(0.5 * most);
+        } else {
+            return None;
+        }
+    }
+    (own && (low.is_finite() || high.is_finite())).then_some([low, high])
+}
+
+/// The points a cut is read at: a straight one, known by its ends, at even steps between them, as
+/// the curve under it may bend.
+fn cut_points(cut: &[Point3]) -> Vec<Point3> {
+    match cut {
+        [a, b] => (0..=CUT_STEPS)
+            .map(|k| *a + (*b - *a) * (f64::from(k) / f64::from(CUT_STEPS)))
+            .collect(),
+        _ => cut.to_vec(),
+    }
+}
+
+/// The height of `q` along the unit sweep `dir` over the curve through `line`, at the point of the
+/// curve nearest `q` as seen along the sweep. Where the curve passes there more than once (within
+/// `lies`), the smallest height. `None` for a curve of fewer than two points or numbers that are
+/// not finite.
+fn height_over(line: &[Point3], dir: Vec3, q: Point3, lies: f64) -> Option<f64> {
+    let across = |v: Vec3| v - dir * v.dot(dir);
+    let seen: Vec<(f64, f64)> = line
+        .iter()
+        .zip(line.iter().skip(1))
+        .map(|(a, b)| {
+            let (from, run) = (q - *a, *b - *a);
+            let flat = across(run);
+            let size = flat.dot(flat);
+            let t = if size > 0.0 {
+                (from.dot(flat) / size).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let left = from - run * t;
+            (across(left).length(), left.dot(dir))
+        })
+        .collect();
+    let nearest = seen.iter().map(|s| s.0).fold(f64::INFINITY, f64::min);
+    seen.iter()
+        .filter(|s| s.0 <= nearest + lies && s.1.is_finite())
+        .map(|s| s.1)
+        .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+}
+
 /// The cosine of the angle between the sweep along `dir` and a face with the unit normal
 /// `normal`, whatever its sign ([`Crossing::slant`]).
 #[must_use]
@@ -1059,5 +1136,75 @@ mod tests {
             Some([Vec3::new(1.0, 2.5, 3.0), Vec3::new(1.0, 1.5, 3.0)])
         );
         assert_eq!(beside(at, z * 2.0, z, 0.5), None);
+    }
+
+    /// A line along X swept along Z: its own cut, and others at the heights given.
+    fn beside_line(others: &[[f64; 2]]) -> Option<[f64; 2]> {
+        let cut = |[a, b]: [f64; 2]| vec![Vec3::new(1.0, 0.0, a), Vec3::new(9.0, 0.0, b)];
+        let cuts: Vec<Vec<Vec3>> = [[0.0, 0.0]].iter().chain(others).map(|h| cut(*h)).collect();
+        span_beside_cuts(
+            &[Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)],
+            Vec3::Z,
+            &cuts,
+            0.01,
+        )
+    }
+
+    #[test]
+    fn a_sheet_ends_half_way_to_the_nearest_other_cut_on_each_side() {
+        let inf = f64::INFINITY;
+        assert_eq!(beside_line(&[[-8.0, -6.0]]), Some([-3.0, inf]));
+        assert_eq!(beside_line(&[[8.0, 5.0], [7.0, 7.0]]), Some([-inf, 2.5]));
+        // The same distance on both sides.
+        assert_eq!(beside_line(&[[-6.0, -6.0], [6.0, 6.0]]), Some([-3.0, 3.0]));
+    }
+
+    #[test]
+    fn a_sheet_is_whole_where_the_cuts_do_not_part() {
+        // No other cut; one that starts at the line, crosses it, or passes too near to end between.
+        for others in [&[][..], &[[0.0, -6.0]], &[[-3.0, 5.0]], &[[0.015, 0.015]]] {
+            assert_eq!(beside_line(others), None, "{others:?}");
+        }
+        // Within `lies` a cut is the line's own.
+        assert_eq!(
+            beside_line(&[[0.009, -0.009], [4.0, 4.0]]),
+            Some([f64::NEG_INFINITY, 2.0])
+        );
+        // A curve held off the faces has no cut of its own.
+        let line = [Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)];
+        let off = vec![Vec3::new(1.0, 0.0, 1.0), Vec3::new(9.0, 0.0, 1.0)];
+        assert_eq!(span_beside_cuts(&line, Vec3::Z, &[off], 0.01), None);
+        assert_eq!(span_beside_cuts(&[], Vec3::Z, &[line.to_vec()], 0.01), None);
+    }
+
+    #[test]
+    fn heights_are_told_over_a_bent_and_a_leaning_curve() {
+        // A roof up to z = 4 half way: a level cut at z = 10 is 6 over its top.
+        let roof = [
+            Vec3::ZERO,
+            Vec3::new(5.0, 0.0, 4.0),
+            Vec3::new(10.0, 0.0, 0.0),
+        ];
+        let level = vec![Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0)];
+        let cuts = [roof.to_vec(), level];
+        assert_eq!(
+            span_beside_cuts(&roof, Vec3::Z, &cuts, 0.01),
+            Some([f64::NEG_INFINITY, 3.0])
+        );
+        // A curve that passes under itself: over the crossing the nearer height counts.
+        let twice = [
+            Vec3::ZERO,
+            Vec3::new(10.0, 0.0, 0.0),
+            Vec3::new(5.0, 5.0, 3.0),
+            Vec3::new(5.0, -5.0, 3.0),
+        ];
+        assert_eq!(
+            height_over(&twice, Vec3::Z, Vec3::new(5.0, 0.0, 3.0), 0.01),
+            Some(0.0)
+        );
+        assert_eq!(
+            height_over(&twice, Vec3::Z, Vec3::new(5.0, 0.0, 0.0), 0.01),
+            Some(0.0)
+        );
     }
 }

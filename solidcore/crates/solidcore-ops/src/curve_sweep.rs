@@ -144,6 +144,20 @@ pub fn extruded_rows_within(
     k::extruded_rows_within(ctrl, vec(dir), vec(box_min), vec(box_max), span)
 }
 
+/// The heights a curve's sheet may span to cut the faces along the curve alone, from the lines its
+/// whole sweep cuts them along ([`k::span_beside_cuts`]).
+#[must_use]
+pub fn span_beside_cuts(
+    line: &[[f64; 3]],
+    dir: [f64; 3],
+    cuts: &[Vec<[f64; 3]>],
+    lies: f64,
+) -> Option<[f64; 2]> {
+    let points = |c: &[[f64; 3]]| c.iter().copied().map(vec).collect::<Vec<Vec3>>();
+    let cuts: Vec<Vec<Vec3>> = cuts.iter().map(|c| points(c)).collect();
+    k::span_beside_cuts(&points(line), vec(dir), &cuts, lies)
+}
+
 /// How a sweep leans to a face ([`k::slant`]).
 #[must_use]
 pub fn slant(normal: [f64; 3], dir: [f64; 3]) -> f64 {

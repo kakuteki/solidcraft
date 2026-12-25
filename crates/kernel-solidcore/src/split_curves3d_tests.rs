@@ -510,3 +510,156 @@ fn an_open_curve_with_no_far_side_or_leaving_the_wall_keeps_its_whole_sweep() {
     let arc = vec![PathSeg::Arc { a: on_wall(40.0, 20.0), center: Vec3::new(0.0, 0.0, 20.0), axis: Vec3::Z, angle: FRAC_PI_2 / 2.0 }];
     assert!(!held(&wall(270.0), arc));
 }
+
+/// A cone's sheet about the z axis, from 0 to `turn` degrees: radius `a` at the bottom, `b` at the
+/// height `h`; and the point of it `degrees` round, at the share `up` of its height.
+fn cone_wall([a, b, h]: [f64; 3], turn: f64) -> Body {
+    let up = Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
+    let side = Seg2::Line { a: Vec2::new(a, 0.0), b: Vec2::new(b, h) };
+    let s = revolve_sheet(&up, &[vec![side]], Vec2::ZERO, Vec2::Y, 0.0, turn.to_radians()).unwrap();
+    assert_eq!(s.face_count(), 1);
+    s
+}
+
+fn on_cone([a, b, h]: [f64; 3], degrees: f64, up: f64) -> Vec3 {
+    let (t, r) = (degrees.to_radians(), a + (b - a) * up);
+    Vec3::new(r * t.det_cos(), r * t.det_sin(), h * up)
+}
+
+/// The faces of `b` split by `wires`, held to where they lie, smallest first; `None` where no
+/// curve is held.
+fn held_areas(b: &Body, faces: &[usize], wires: Vec<Vec<PathSeg>>) -> Option<Vec<f64>> {
+    let through = curves3d_tool(b, faces, wires, None).unwrap();
+    let held = open_curves3d_on_faces(b, faces, &through).unwrap()?;
+    Some(areas(&split_faces(b, faces, &held).unwrap()))
+}
+
+fn assert_areas(got: &[f64], mut want: Vec<f64>, what: &str) {
+    want.sort_by(f64::total_cmp);
+    assert!(got.len() == want.len() && got.iter().zip(&want).all(|(g, w)| rel(*g, *w) < 1e-6), "{what}: {got:?} against {want:?}");
+}
+
+/// A line along a cone cuts it along itself and on to both rims, and leaves the far side whole
+/// (#40531). A cone of radii a and b and height h, turned t degrees, has the area
+/// (a + b) · sqrt(h² + (a − b)²) · π · t/360, and the line at 60 degrees takes 60/t of it. From
+/// most of these no normal of the face meets the far side: the issue's cone, one that widens
+/// upwards, one at 45 degrees and a flatter one. The third is tall and leans over 30 degrees: past
+/// its small rim the far side is nearer than half its distance from the face.
+#[test]
+fn a_line_along_a_cone_leaves_the_far_side_whole() {
+    let issue = [32.722_217_409_529_39, 16.420_977_911_238_943, 24.847_152_421_900_212];
+    for shape in [issue, [35.45, 41.2, 20.65], [40.0, 5.0, 50.0], [15.0, 40.0, 25.0], [12.0, 40.0, 10.0], [20.0, 18.0, 40.0]] {
+        for turn in [300.0, 360.0] {
+            let b = cone_wall(shape, turn);
+            let whole = (shape[0] + shape[1]) * (shape[2] * shape[2] + (shape[0] - shape[1]) * (shape[0] - shape[1])).sqrt() * PI * turn / 360.0;
+            assert_areas(&areas(&b), vec![whole], "the cone itself");
+            // The sheet may turn either way from its seam.
+            let backwards = turn < 360.0 && b.face_within(on_cone(shape, 330.0, 0.5), 1e-6).unwrap().is_some();
+            let way = if backwards { -1.0 } else { 1.0 };
+            let line = vec![PathSeg::Line { a: on_cone(shape, 60.0 * way, 0.2), b: on_cone(shape, 60.0 * way, 0.7) }];
+            let through = curves3d_tool(&b, &[0], vec![line.clone()], None).unwrap();
+            assert_eq!(split_faces(&b, &[0], &through).unwrap().face_count(), 3, "swept through, the far side is cut: {shape:?}");
+            let got = held_areas(&b, &[0], vec![line]).unwrap_or_default();
+            assert_areas(&got, vec![whole * 60.0 / turn, whole * (1.0 - 60.0 / turn)], &format!("{shape:?} {turn}"));
+        }
+    }
+}
+
+/// Where the line and the far side meet, at a cone's tip on the face, no sheet cuts one and not the
+/// other: the line keeps its whole sweep.
+#[test]
+fn a_line_to_a_cones_tip_keeps_its_whole_sweep() {
+    let shape = [20.0, 0.0, 30.0];
+    let b = cone_wall(shape, 360.0);
+    let line = vec![PathSeg::Line { a: on_cone(shape, 60.0, 0.2), b: on_cone(shape, 60.0, 0.7) }];
+    assert_eq!(held_areas(&b, &[0], vec![line]), None);
+}
+
+/// Several lines in one split each cut where they lie: at 60 and 100 degrees, and at 60 and 240,
+/// where each lies on the other's far side. 400 mm² a radian.
+#[test]
+fn several_lines_on_a_wall_each_cut_their_own_side() {
+    let b = wall(330.0);
+    let line = |degrees: f64| vec![PathSeg::Line { a: on_wall(degrees, 10.0), b: on_wall(degrees, 30.0) }];
+    for (at, pieces) in [([60.0, 100.0], [60.0, 40.0, 230.0]), ([60.0, 240.0], [60.0, 180.0, 90.0])] {
+        let got = held_areas(&b, &[0], at.map(line).to_vec()).unwrap_or_default();
+        assert_areas(&got, pieces.map(|d| 400.0 * f64::to_radians(d)).to_vec(), &format!("{at:?}"));
+    }
+}
+
+/// A line across two picked faces, a wall split at half its height, cuts both, and neither on the
+/// far side.
+#[test]
+fn a_line_across_two_faces_leaves_their_far_sides_whole() {
+    let level = Plane::new(Vec3::new(0.0, 0.0, 20.0), Vec3::X, Vec3::Y).unwrap();
+    let b = split_faces(&wall(270.0), &[0], &SplitTool::Plane(level)).unwrap();
+    assert_eq!(b.face_count(), 2);
+    let line = vec![PathSeg::Line { a: on_wall(60.0, 10.0), b: on_wall(60.0, 30.0) }];
+    let got = held_areas(&b, &[0, 1], vec![line]).unwrap_or_default();
+    let (near, rest) = (200.0 * PI / 3.0, 200.0 * PI * 7.0 / 6.0);
+    assert_areas(&got, vec![near, near, rest, rest], "both halves");
+}
+
+/// An S of flat walls 12 mm apart joined by half circles, 40 mm high: a line up the middle one
+/// meets the outer two at the same distance on both sides, and cuts neither.
+#[test]
+fn a_line_between_two_walls_as_far_on_both_sides_cuts_neither() {
+    let line = |a: [f64; 2], b: [f64; 2]| Seg2::Line { a: Vec2::new(a[0], a[1]), b: Vec2::new(b[0], b[1]) };
+    let chain = vec![
+        line([-12.0, 4.0], [-12.0, -4.0]),
+        Seg2::Arc { center: Vec2::new(-6.0, -4.0), radius: 6.0, start: PI, sweep: PI },
+        line([0.0, -4.0], [0.0, 4.0]),
+        Seg2::Arc { center: Vec2::new(6.0, 4.0), radius: 6.0, start: PI, sweep: -PI },
+        line([12.0, 4.0], [12.0, -4.0]),
+    ];
+    let b = extrude_sheet(&Plane::XY, &[chain], 0.0, 40.0).unwrap();
+    assert_eq!(b.face_count(), 5);
+    let flats: Vec<usize> = [-12.0, 0.0, 12.0].iter().map(|x| b.face_within(Vec3::new(*x, 1.0, 20.0), 1e-6).unwrap().unwrap()).collect();
+    let up = vec![PathSeg::Line { a: Vec3::new(0.0, 0.0, 10.0), b: Vec3::new(0.0, 0.0, 30.0) }];
+    let through = curves3d_tool(&b, &flats, vec![up.clone()], None).unwrap();
+    assert_eq!(split_faces(&b, &flats, &through).unwrap().face_count(), 8);
+    let SplitTool::Curves3d { wires } = open_curves3d_on_faces(&b, &flats, &through).unwrap().unwrap() else { panic!("a 3D curve tool") };
+    let [low, high] = wires[0].span.unwrap();
+    assert!((low + 6.0).abs() < 1e-9 && (high - 6.0).abs() < 1e-9, "{low} {high}");
+    let half = 6.0 * PI * 40.0;
+    assert_areas(&held_areas(&b, &flats, vec![up]).unwrap(), vec![160.0, 160.0, 320.0, 320.0, half, half], "the S");
+}
+
+/// A wall bent as a cubic spline into a C: a line up its lower arm leaves the upper arm, which the
+/// line's sweep meets, whole. The pieces are the spline's lengths, by Simpson's rule, times 40.
+#[test]
+fn a_line_on_a_spline_wall_leaves_the_other_arm_whole() {
+    let p = [[10.0, -8.0], [-20.0, -12.0], [-20.0, 12.0], [10.0, 8.0]];
+    let v = |i: usize| Vec2::new(p[i][0], p[i][1]);
+    let b = extrude_sheet(&Plane::XY, &[vec![Seg2::Cubic { p0: v(0), p1: v(1), p2: v(2), p3: v(3) }]], 0.0, 40.0).unwrap();
+    assert_eq!(b.face_count(), 1);
+    let at = |t: f64, k: usize| {
+        let u = 1.0 - t;
+        u * u * u * p[0][k] + 3.0 * u * u * t * p[1][k] + 3.0 * u * t * t * p[2][k] + t * t * t * p[3][k]
+    };
+    let speed = |t: f64| {
+        let u = 1.0 - t;
+        let d = |k: usize| 3.0 * (u * u * (p[1][k] - p[0][k]) + 2.0 * u * t * (p[2][k] - p[1][k]) + t * t * (p[3][k] - p[2][k]));
+        (d(0) * d(0) + d(1) * d(1)).sqrt()
+    };
+    let length = |from: f64, to: f64| {
+        let step = (to - from) / 2000.0;
+        let term = |i: u32| {
+            speed(from + step * f64::from(i))
+                * if i == 0 || i == 2000 {
+                    1.0
+                } else if i % 2 == 1 {
+                    4.0
+                } else {
+                    2.0
+                }
+        };
+        (0..=2000).map(term).sum::<f64>() * step / 3.0
+    };
+    let t = 0.15;
+    let line = vec![PathSeg::Line { a: Vec3::new(at(t, 0), at(t, 1), 10.0), b: Vec3::new(at(t, 0), at(t, 1), 30.0) }];
+    let through = curves3d_tool(&b, &[0], vec![line.clone()], None).unwrap();
+    assert_eq!(split_faces(&b, &[0], &through).unwrap().face_count(), 3, "swept through, the other arm is cut");
+    let got = held_areas(&b, &[0], vec![line]).unwrap_or_default();
+    assert_areas(&got, vec![40.0 * length(0.0, t), 40.0 * length(t, 1.0)], "the C");
+}

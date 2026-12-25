@@ -1257,3 +1257,49 @@ fn a_wall_saved_by_0_72_0_with_its_far_side_split_keeps_its_faces() {
     redefine_wall_split(&mut new, Value::Null);
     assert_eq!(body_faces(&mut new, "A").len(), 2, "a new split stays on its side when edited");
 }
+
+/// The steps of #40531: a 3D line along a cone of radius 32.72 to 16.42 and height 24.85, at 236
+/// degrees, splits it there and at its own seam only: 236/360 and 124/360 of its
+/// π · (R + r) · sqrt(h² + (R − r)²) = 4587.974 mm², where it also cut the far side at 56 degrees.
+#[test]
+fn a_3d_line_along_a_steep_cone_does_not_split_its_far_side() {
+    let mut s = crate::session();
+    let plane = json!({"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]});
+    run(&mut s, "sketch.create", json!({"plane": plane, "name": "W"}));
+    run(&mut s, "sketch.line", json!({"points": [[32.72221740952939, 0], [16.420977911238943, 24.847152421900212]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let axis = json!({"origin": [0, 0, 0], "dir": [0, 0, 1]});
+    run(&mut s, "surface.revolve", json!({"sketch": "W", "curves": ["l1"], "axis": axis, "angle": "360 deg", "body_name": "A"}));
+    run(&mut s, "sketch.create3d", json!({"name": "L"}));
+    let line = json!([[-16.544485198488914, -24.468471952506704, 4.855278412304885], [-12.180999819558789, -18.0150937827661, 16.72937535672941]]);
+    run(&mut s, "sketch.line3d", json!({"points": line}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.split_face", json!({"faces": [[24.136367111830243, 4.6042582710743005, 12.423576210950106]], "body": "A", "sketch": "L"}));
+    let a = body_faces(&mut s, "A");
+    let (big, small, h) = (32.72221740952939f64, 16.420977911238943f64, 24.847152421900212f64);
+    let whole = std::f64::consts::PI * (big + small) * (h * h + (big - small) * (big - small)).sqrt();
+    assert_eq!(a.len(), 2, "{a:?}");
+    assert!(close(a[0], 1581.128) && close(a[1], 3006.846) && close(a[0] + a[1], whole), "{a:?}");
+}
+
+/// A wall saved with its far side cut keeps the three faces when it is made higher, and a split made
+/// now keeps its two: 50 mm high in place of 40, every face is 5/4 as large.
+#[test]
+fn a_wall_made_higher_keeps_the_faces_its_split_had() {
+    let higher = |s: &mut Session| {
+        let f = s.doc.features.iter().find(|f| f.kind.kind_key() == "surface_extrude").unwrap().id;
+        let params = json!({"sketch": "W", "curves": ["a1"], "distance": 50, "body_name": "A"});
+        run(s, "timeline.redefine", json!({"feature": f, "command": "surface.extrude", "params": params}));
+        body_faces(s, "A")
+    };
+    let degree = 500.0 * f64::to_radians(1.0);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/split-face-3d-line-far-side-0.72.0.sc");
+    let mut old = crate::session();
+    run(&mut old, "doc.open", json!({"path": path}));
+    let a = higher(&mut old);
+    assert_eq!(a.len(), 3, "{a:?}");
+    assert!(close(a[0], 30.0 * degree) && close(a[1], 60.0 * degree) && close(a[2], 180.0 * degree), "{a:?}");
+    let a = higher(&mut wall_split_by_a_line(270.0));
+    assert_eq!(a.len(), 2, "{a:?}");
+    assert!(close(a[0], 60.0 * degree) && close(a[1], 210.0 * degree), "{a:?}");
+}
