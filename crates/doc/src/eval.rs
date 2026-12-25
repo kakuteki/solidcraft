@@ -16371,7 +16371,7 @@ pub fn keeps_removed_material(kind: &FeatureKind) -> bool {
 /// ([`crate::Feature::name_kept_by`]).
 pub fn names_pieces_by_size(f: &Feature) -> bool {
     feature_operation(f) == Some(Operation::Cut)
-        || matches!(&f.kind, FeatureKind::Combine { operation: Operation::Cut, .. } | FeatureKind::Hole { .. } | FeatureKind::Split { .. })
+        || matches!(&f.kind, FeatureKind::Combine { operation: Operation::Cut, .. } | FeatureKind::Hole { .. })
 }
 
 /// Whether feature `f` made now saves which piece keeps a body's name
