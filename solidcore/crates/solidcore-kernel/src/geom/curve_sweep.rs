@@ -256,6 +256,38 @@ pub fn beside(at: Point3, travel: Vec3, dir: Vec3, step: f64) -> Option<[Point3;
     Some([at + left * step, at - left * step])
 }
 
+/// The points `step` to the left and to the right of `at` ([`beside`]) for the curve through `line`,
+/// which `at` lies on within `lies`; `None` for a point further from it, or where the curve runs
+/// along the sweep `dir`.
+#[must_use]
+pub fn beside_curve(
+    line: &[Point3],
+    dir: Vec3,
+    at: Point3,
+    lies: f64,
+    step: f64,
+) -> Option<[Point3; 2]> {
+    let (off, run) = line
+        .iter()
+        .zip(line.iter().skip(1))
+        .map(|(a, b)| {
+            let (from, run) = (at - *a, *b - *a);
+            let size = run.dot(run);
+            let t = if size > 0.0 {
+                (from.dot(run) / size).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            ((from - run * t).length(), run)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    if off <= lies {
+        beside(at, run, dir, step)
+    } else {
+        None
+    }
+}
+
 /// A line swept along a direction: the plane through `origin` (the line's start) spanned by `u`,
 /// the unit sweep direction, and `v`, square to it, the line's direction with its part along `u`
 /// taken out: the line runs `length` along `v` (and on along `u`, which the strip, unbounded
@@ -1206,5 +1238,21 @@ mod tests {
             height_over(&twice, Vec3::Z, Vec3::new(5.0, 0.0, 0.0), 0.01),
             Some(0.0)
         );
+    }
+
+    /// A bent curve seen along +Z: beside its second run +Y is ahead, so -X is its left.
+    #[test]
+    fn a_step_beside_a_bent_curve_is_square_to_the_run_there() {
+        let line = [
+            Vec3::ZERO,
+            Vec3::new(10.0, 0.0, 0.0),
+            Vec3::new(10.0, 10.0, 0.0),
+        ];
+        let beside = |x: f64, y: f64| beside_curve(&line, Vec3::Z, Vec3::new(x, y, 0.0), 0.01, 0.5);
+        assert_eq!(
+            beside(10.0, 5.0),
+            Some([Vec3::new(9.5, 5.0, 0.0), Vec3::new(10.5, 5.0, 0.0)])
+        );
+        assert_eq!(beside(10.1, 5.0), None);
     }
 }

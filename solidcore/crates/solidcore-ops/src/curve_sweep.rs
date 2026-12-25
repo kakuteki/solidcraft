@@ -184,6 +184,20 @@ pub fn beside(at: [f64; 3], travel: [f64; 3], dir: [f64; 3], step: f64) -> Optio
     k::beside(vec(at), vec(travel), vec(dir), step).map(|sides| sides.map(arr))
 }
 
+/// The points `step` to the left and to the right of a curve at `at`, a point of it within `lies`
+/// ([`k::beside_curve`]).
+#[must_use]
+pub fn beside_curve(
+    line: &[[f64; 3]],
+    dir: [f64; 3],
+    at: [f64; 3],
+    lies: f64,
+    step: f64,
+) -> Option<[[f64; 3]; 2]> {
+    let line: Vec<Vec3> = line.iter().copied().map(vec).collect();
+    k::beside_curve(&line, vec(dir), vec(at), lies, step).map(|sides| sides.map(arr))
+}
+
 /// How far an open curve's end at `from` must run on to pass the box ([`k::reach_past`]).
 #[must_use]
 pub fn reach_past(box_min: [f64; 3], box_max: [f64; 3], from: [f64; 3]) -> f64 {

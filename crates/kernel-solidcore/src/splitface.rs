@@ -173,9 +173,10 @@ pub fn curves3d_on_faces(body: &Body, faces: &[usize], tool: &SplitTool<'static>
 /// `tool` with each open 3D curve that lies on the faces `faces` of `body`, and runs on past its
 /// ends along them, cutting them along itself and its continuation only: a line along a wall of
 /// more than half a turn leaves the wall's far side whole. A curve whose continuation leaves the
-/// faces before their edge (an arc round a cylinder that ends inside it) keeps its whole sweep:
-/// the cut runs on from the curve's end to the far side in one line, so nothing parts the two. `None` where that changes no curve, and for any other
-/// tool. Where the tool this gives cuts nothing, `tool` as it was is the one to split with.
+/// faces before their edge (an arc round a cylinder that ends inside it) keeps its whole sweep: the
+/// cut runs on from the curve's end to the far side in one line, so nothing parts the two. `None`
+/// where that changes no curve, and for any other tool. Where the tool this gives cuts nothing,
+/// `tool` as it was is the one to split with.
 pub fn open_curves3d_on_faces(body: &Body, faces: &[usize], tool: &SplitTool<'static>) -> Result<Option<SplitTool<'static>>> {
     with_spans(tool, |w| open_span_on_faces(body, faces, w))
 }
@@ -245,38 +246,13 @@ fn hits_along(body: &Body, faces: &[usize], p: Vec3, d: Vec3) -> Result<Option<V
     Ok(hits.map(|hits| hits.iter().filter(|h| faces.contains(&h.face)).map(|h| h.distance).collect()))
 }
 
-/// Points an open 3D curve's continuation past each end is measured at.
-const RUN_ON_SAMPLES: usize = 64;
-
-/// Points of the open curve `w` and of its continuation past each end, as far as `body` reaches, each
-/// with the direction of travel there; `None` for a closed curve or one that does not evaluate.
-fn open_curve_points(body: &Body, w: &SweptCurve) -> Result<Option<Vec<(Vec3, Vec3)>>> {
-    use solidcore_ops::curve_sweep as cs;
-    let segs = path_segs(w)?;
-    let (Some(first), Some(last)) = (segs.first(), segs.last()) else { return Ok(None) };
-    let (start, end) = (first.start(), last.end());
-    if cs::closes(a3(start), a3(end)) {
-        return Ok(None);
-    }
-    let (Some((_, t0)), Some((_, t1))) = (first.along(0.0), last.along(1.0)) else { return Ok(None) };
-    let each = (MAX_SPAN_SAMPLES / segs.len()).max(2);
-    let curve = segs.iter().flat_map(|s| (0..=each).map(move |k| s.along(k as f64 / each as f64)));
-    let bounds = body.outline_bounds();
-    let far = |at: Vec3| cs::reach_past(a3(bounds.min), a3(bounds.max), a3(at));
-    let run_on = [(start, t0, -far(start)), (end, t1, far(end))].into_iter().flat_map(|(at, t, far)| {
-        (1..=RUN_ON_SAMPLES).map(move |k| cs::run_on_across(a3(at), a3(t), a3(w.along), far * k as f64 / RUN_ON_SAMPLES as f64).map(|p| (v3(p), t)))
-    });
-    Ok(curve.chain(run_on).collect())
-}
-
 /// The span of the sheet of the open curve `w` that cuts the faces `faces` of `body` along the
 /// curve and its continuation alone ([`open_curves3d_on_faces`]). The whole sweep is split with
 /// once: the new edges say where the sheet meets the faces, and it ends half way to the nearest one
 /// away from the curve ([`solidcore_ops::curve_sweep::span_beside_cuts`]). `None` where it keeps
 /// its whole sweep, also where that cuts nothing or is refused. Work that stopped is an error.
 fn open_span_on_faces(body: &Body, faces: &[usize], w: &SweptCurve) -> Result<Option<[f64; 2]>> {
-    // As far as a closed curve on the faces may lie from them, or two points of the model that are one.
-    let lies = (body.size() * 1e-4).max(1e-6).max(body.tolerance());
+    let lies = lies_within(body);
     let Some(line) = open_curve_line(body, w, 0.1 * lies)? else { return Ok(None) };
     let whole = SplitTool::Curves3d { wires: vec![SweptCurve { span: None, ..w.clone() }] };
     let Some((split, _)) = unless_stopped(split_if_crossed(body, faces, &whole))?.flatten() else { return Ok(None) };
@@ -285,6 +261,12 @@ fn open_span_on_faces(body: &Body, faces: &[usize], w: &SweptCurve) -> Result<Op
     let cuts: Vec<Vec<[f64; 3]>> =
         split.split_lines().into_iter().flat_map(|lines| lines.iter().skip(before)).map(|cut| cut.iter().copied().map(a3).collect()).collect();
     Ok(solidcore_ops::curve_sweep::span_beside_cuts(&line, a3(w.along), &cuts, lies))
+}
+
+/// How far from the faces of `body` a curve on them may be: as far as a closed one may
+/// ([`span_on_faces`]), or as two points of the model that are one.
+fn lies_within(body: &Body) -> f64 {
+    (body.size() * 1e-4).max(1e-6).max(body.tolerance())
 }
 
 /// The open curve `w` as a polyline within `tol` of it, with its continuation past each end as far
@@ -1123,23 +1105,37 @@ impl Span {
 }
 
 /// Which side of the open 3D curve `w`, whose sheet has a span ([`open_curves3d_on_faces`]), each of
-/// the faces `faces` of `split` lies on, `[left, right]`, told where they meet it: a step to either
-/// side of the curve and its continuation, the face there. The sheet's side at a point deep in a
-/// piece would not do: a wall of more than half a turn comes round behind it. Neither for a face the
-/// curve does not run along; `None` for any other curve.
+/// the faces `faces` of `split` lies on, `[left, right]`, told where they meet it: at each edge along
+/// the curve and its continuation, a step to either side, asked of the faces that share the edge.
+/// The sheet's side at a point deep in a piece would not do: a wall of more than half a turn comes
+/// round behind it. Neither for a face the curve does not run along; `None` for any other curve.
 fn sides_at_curve(split: &Body, faces: &[usize], w: &SweptCurve) -> Result<Option<Vec<[bool; 2]>>> {
     if w.span.is_none() {
         return Ok(None);
     }
-    let Some(points) = open_curve_points(split, w)? else { return Ok(None) };
-    let (step, lies) = ((split.size() * 1e-3).max(1e-5), (split.size() * 1e-4).max(1e-6));
+    let lies = lies_within(split);
+    let Some(line) = open_curve_line(split, w, 0.1 * lies)? else { return Ok(None) };
+    let step = (split.size() * 1e-3).max(1e-5);
     let mut met = vec![[false; 2]; faces.len()];
-    for (p, travel) in points {
-        let Some(sides) = solidcore_ops::curve_sweep::beside(a3(p), a3(travel), a3(w.along), step) else { continue };
-        for (k, at) in sides.map(v3).into_iter().enumerate() {
-            for (f, met) in faces.iter().zip(&mut met) {
-                if !met[k] && unless_stopped(split.point_lies_on_face(*f, at, lies))?.flatten().is_some() {
-                    met[k] = true;
+    for e in &split.record().edges {
+        let shared = |f: &usize| e.uses.iter().any(|u| u.face as usize == *f);
+        if !faces.iter().any(shared) {
+            continue;
+        }
+        let Ok(c) = ExactCurve::read(e.parameters()) else { continue };
+        let [t0, t1] = e.interval;
+        let beside = |s: f64| {
+            let at = c.point(t0 + (t1 - t0) * s)?;
+            solidcore_ops::curve_sweep::beside_curve(&line, a3(w.along), a3(at), lies, step)
+        };
+        // An edge along the curve is on it all the way.
+        let Some(points) = [0.5, 0.25, 0.75].into_iter().map(beside).collect::<Option<Vec<_>>>() else { continue };
+        for sides in points {
+            for (k, at) in sides.map(v3).into_iter().enumerate() {
+                for (f, met) in faces.iter().zip(&mut met).filter(|(f, _)| shared(f)) {
+                    if !met[k] && unless_stopped(split.point_lies_on_face(*f, at, lies))?.flatten().is_some() {
+                        met[k] = true;
+                    }
                 }
             }
         }
