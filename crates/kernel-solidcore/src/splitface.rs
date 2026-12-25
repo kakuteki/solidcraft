@@ -178,7 +178,16 @@ pub fn curves3d_on_faces(body: &Body, faces: &[usize], tool: &SplitTool<'static>
 /// where that changes no curve, and for any other tool. Where the tool this gives cuts nothing,
 /// `tool` as it was is the one to split with.
 pub fn open_curves3d_on_faces(body: &Body, faces: &[usize], tool: &SplitTool<'static>) -> Result<Option<SplitTool<'static>>> {
-    with_spans(tool, |w| open_span_on_faces(body, faces, w))
+    match rule() {
+        Some(0) => timed("rays", || with_spans(tool, |w| span_of_40158(body, faces, w))),
+        Some(9) => Ok(None),
+        _ => timed("span-all", || with_spans(tool, |w| open_span_on_faces(body, faces, w))),
+    }
+}
+
+thread_local! {
+    /// Throwaway.
+    pub static RULE: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
 }
 
 /// `tool` with the span `span` gives each of its 3D curves that has none; `None` where it gives
@@ -255,12 +264,97 @@ fn open_span_on_faces(body: &Body, faces: &[usize], w: &SweptCurve) -> Result<Op
     let lies = lies_within(body);
     let Some(line) = open_curve_line(body, w, 0.1 * lies)? else { return Ok(None) };
     let whole = SplitTool::Curves3d { wires: vec![SweptCurve { span: None, ..w.clone() }] };
-    let Some((split, _)) = unless_stopped(split_if_crossed(body, faces, &whole))?.flatten() else { return Ok(None) };
+    let Some((split, _)) = unless_stopped(timed("whole-cut", || split_if_crossed(body, faces, &whole)))?.flatten() else { return Ok(None) };
     // The split keeps the lines the body was split along before, first.
     let before = body.split_lines().map_or(0, |lines| lines.len());
     let cuts: Vec<Vec<[f64; 3]>> =
         split.split_lines().into_iter().flat_map(|lines| lines.iter().skip(before)).map(|cut| cut.iter().copied().map(a3).collect()).collect();
-    Ok(solidcore_ops::curve_sweep::span_beside_cuts(&line, a3(w.along), &cuts, lies))
+    Ok(timed("span_beside_cuts", || solidcore_ops::curve_sweep::span_beside_cuts(&line, a3(w.along), &cuts, lies)))
+}
+
+/// Throwaway: #40158's own search and sides, and timers.
+const RUN_ON_SAMPLES: usize = 64;
+fn open_curve_points(body: &Body, w: &SweptCurve) -> Result<Option<Vec<(Vec3, Vec3)>>> {
+    use solidcore_ops::curve_sweep as cs;
+    let segs = path_segs(w)?;
+    let (Some(first), Some(last)) = (segs.first(), segs.last()) else { return Ok(None) };
+    let (start, end) = (first.start(), last.end());
+    if cs::closes(a3(start), a3(end)) {
+        return Ok(None);
+    }
+    let (Some((_, t0)), Some((_, t1))) = (first.along(0.0), last.along(1.0)) else { return Ok(None) };
+    let each = (MAX_SPAN_SAMPLES / segs.len()).max(2);
+    let curve = segs.iter().flat_map(|s| (0..=each).map(move |k| s.along(k as f64 / each as f64)));
+    let bounds = body.outline_bounds();
+    let far = |at: Vec3| cs::reach_past(a3(bounds.min), a3(bounds.max), a3(at));
+    let run_on = [(start, t0, -far(start)), (end, t1, far(end))].into_iter().flat_map(|(at, t, far)| {
+        (1..=RUN_ON_SAMPLES).map(move |k| cs::run_on_across(a3(at), a3(t), a3(w.along), far * k as f64 / RUN_ON_SAMPLES as f64).map(|p| (v3(p), t)))
+    });
+    Ok(curve.chain(run_on).collect())
+}
+
+fn span_of_40158(body: &Body, faces: &[usize], w: &SweptCurve) -> Result<Option<[f64; 2]>> {
+    use solidcore_ops::curve_sweep as cs;
+    let Some(points) = open_curve_points(body, w)? else { return Ok(None) };
+    let lies = (body.size() * 1e-4).max(1e-6);
+    let (mut on, mut past) = (Vec::new(), Vec::new());
+    for (p, _) in points {
+        // The face there that the sweep crosses most squarely: at a rim, the wall and not its end.
+        let mut foot: Option<(f64, f64)> = None;
+        for f in faces {
+            let Some(at) = unless_stopped(body.point_lies_on_face(*f, p, lies))?.flatten() else { continue };
+            let Some(normal) = unless_stopped(body.face_normal_at(*f, at))?.flatten() else { return Ok(None) };
+            let slant = cs::slant(a3(normal), a3(w.along));
+            if foot.is_none_or(|(_, most)| slant > most) {
+                foot = Some(((at - p).len(), slant));
+            }
+        }
+        let (Some(ahead), Some(behind)) = (hits_along(body, faces, p, w.along)?, hits_along(body, faces, p, -w.along)?) else {
+            return Ok(None);
+        };
+        match foot {
+            Some((off, slant)) => on.push(cs::Crossing { off, slant, ahead, behind }),
+            None => past.push((ahead, behind)),
+        }
+    }
+    let Some([low, high]) = cs::span_on_faces(&on, lies) else { return Ok(None) };
+    let clear = past.iter().all(|(ahead, behind)| ahead.iter().all(|d| *d > high) && behind.iter().all(|d| *d > -low));
+    Ok(clear.then_some([low, high]))
+}
+
+fn sides_of_40158(split: &Body, faces: &[usize], w: &SweptCurve) -> Result<Option<Vec<[bool; 2]>>> {
+    if w.span.is_none() {
+        return Ok(None);
+    }
+    let Some(points) = open_curve_points(split, w)? else { return Ok(None) };
+    let (step, lies) = ((split.size() * 1e-3).max(1e-5), (split.size() * 1e-4).max(1e-6));
+    let mut met = vec![[false; 2]; faces.len()];
+    for (p, travel) in points {
+        let Some(sides) = solidcore_ops::curve_sweep::beside(a3(p), a3(travel), a3(w.along), step) else { continue };
+        for (k, at) in sides.map(v3).into_iter().enumerate() {
+            for (f, met) in faces.iter().zip(&mut met) {
+                if !met[k] && unless_stopped(split.point_lies_on_face(*f, at, lies))?.flatten().is_some() {
+                    met[k] = true;
+                }
+            }
+        }
+    }
+    Ok(Some(met))
+}
+
+/// Throwaway: the rule asked for: 0 for #40158, 9 for main, else the new one.
+fn rule() -> Option<u8> {
+    RULE.with(std::cell::Cell::get).or_else(|| std::env::var("SF_RULE").ok().and_then(|r| r.parse().ok()))
+}
+
+/// Throwaway: `f`, its time printed where asked.
+fn timed<T>(name: &str, f: impl FnOnce() -> T) -> T {
+    let start = std::time::Instant::now();
+    let out = f();
+    if std::env::var_os("SF_PARTS").is_some() {
+        println!("PART {name} {:.4}", start.elapsed().as_secs_f64());
+    }
+    out
 }
 
 /// How far from the faces of `body` a curve on them may be: as far as a closed one may
@@ -1199,10 +1293,15 @@ pub fn split_piece_sides(split: &Body, faces: &[usize], tool: &SplitTool) -> Res
     };
     // An open curve held to where it lies says a piece's side where the piece meets it.
     let at_curve: Vec<Option<Vec<[bool; 2]>>> = match tool {
-        SplitTool::Curves3d { wires } => wires.iter().map(|w| sides_at_curve(split, faces, w)).collect::<Result<_>>()?,
+        SplitTool::Curves3d { wires } => timed("sides_at_curve", || {
+            wires
+                .iter()
+                .map(|w| if rule() == Some(0) { sides_of_40158(split, faces, w) } else { sides_at_curve(split, faces, w) })
+                .collect::<Result<_>>()
+        })?,
         _ => Vec::new(),
     };
-    let points = inner_points(split)?;
+    let points = timed("inner_points", || inner_points(split))?;
     let tol = (split.size() * 1e-6).max(1e-9);
     let sides = faces
         .iter()
@@ -1328,7 +1427,7 @@ fn smlib_tools(groups: &[Vec<Patch>], reach: &Aabb3) -> Result<Vec<solidcraft_sm
 
 /// A result checked by SMLib and brought back with its history over `[body]`.
 pub(crate) fn brought_back(name: &str, body: &Body, ob: &solidcraft_smlib::history::Order, r: &solidcraft_smlib::Brep) -> Result<(Body, History)> {
-    let check = r.check(solidcraft_smlib::CheckLevel::All).map_err(|e| failed(name, e))?;
+    let check = timed("    check-all", || r.check(solidcraft_smlib::CheckLevel::All)).map_err(|e| failed(name, e))?;
     if !check.is_valid() {
         return Err(failed(name, format!("SMLib's check refuses the result: {check}")));
     }
@@ -1370,7 +1469,7 @@ pub fn split_faces_with_map(body: &Body, faces: &[usize], tool: &SplitTool) -> R
 /// listed face is still refused.
 pub fn split_faces_where_crossed(body: &Body, faces: &[usize], tool: &SplitTool) -> Result<(Body, Vec<usize>, Vec<usize>)> {
     let _span = solidcraft_profile::span("kernel", "split_faces_where_crossed");
-    let (b, map, made) = split(body, faces, tool)?;
+    let (b, map, made) = timed("asked-cut", || split(body, faces, tool))?;
     let missed: Vec<usize> = faces.iter().zip(&made).filter(|(_, m)| **m == 0).map(|(f, _)| *f).collect();
     if missed.len() == faces.len() {
         return Err(misses_the_faces());
@@ -1456,20 +1555,19 @@ fn split_as_given(body: &Body, faces: &[usize], tool: &SplitTool, continued: boo
         return Ok(None);
     }
     guard(NAME, || {
-        let (sb, ob) = tagged(NAME, body)?;
+        let (sb, ob) = timed("  to-smlib", || tagged(NAME, body))?;
         let at: Vec<usize> = faces
             .iter()
             .map(|f| if ob.faces.is_empty() { Some(*f) } else { ob.faces.iter().position(|c| c == f) })
             .collect::<Option<_>>()
             .ok_or_else(|| failed(NAME, "a listed face is not in SMLib's body"))?;
         let refs: Vec<&solidcraft_smlib::ssi::Surface> = tools.iter().collect();
-        let Some((r, made)) = sb
-            .split_faces(&at, &refs)
+        let Some((r, made)) = timed("  smlib-split", || sb.split_faces(&at, &refs))
             .map_err(|e| if matches!(e, solidcraft_smlib::Error::ToolStopsShort) { stops_short(tool, continued.clone()) } else { failed(NAME, e) })?
         else {
             return Ok(None);
         };
-        let (out, h) = brought_back(NAME, body, &ob, &r)?;
+        let (out, h) = timed("  brought-back", || brought_back(NAME, body, &ob, &r))?;
         let map = h
             .faces
             .iter()
