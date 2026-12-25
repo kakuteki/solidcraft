@@ -181,7 +181,6 @@ fn on_sheet(d: &Drawing, sheet: u64, shown: SheetScene) -> Result<Vec<Finding>> 
             out.push(finding(FindingKind::OverlappingViews, sheet, object(CheckedKind::View, *view), why));
         }
     }
-    out.extend(over_views(sheet, &shown.scene));
     // A dimension drawn over another view than its own, by its lines and its texts' ink: what an
     // ordinate set that finds no place clear of the other views is left doing.
     for group in shown.scene.groups.iter().filter(|group| group.kind == ObjectKind::Dimension) {
