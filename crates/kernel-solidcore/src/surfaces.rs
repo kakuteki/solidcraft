@@ -3638,7 +3638,7 @@ fn named_sheet(r: Brep, sources: Option<Vec<Vec<usize>>>, matched: &[crate::loft
         if let Some(faces) = &sources {
             let n = first.curves.len();
             let walled: BTreeSet<usize> = faces.iter().flatten().filter_map(|c| c.checked_rem(n)).collect();
-            first.curves = first.curves.into_iter().enumerate().filter(|(k, _)| walled.contains(k)).map(|(_, c)| c).collect();
+            first.curves = first.curves.into_iter().enumerate().filter(|(k, _)| walled.contains(k) || true).map(|(_, c)| c).collect();
         }
         first
     });
