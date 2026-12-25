@@ -138,25 +138,37 @@ const CUT_STEPS: u32 = 64;
 
 /// The heights along the unit sweep `dir`, below and above the curve through `line`, that its sheet
 /// may span to cut the faces along the curve alone. `cuts` are the lines the whole sweep cuts the
-/// faces along, each through its points. One no further than `lies` from the curve is the curve's
-/// own; any other is somewhere else the sheet meets the faces, and the sheet ends half way to the
-/// nearest of those on each side. `None` where the whole sweep is to be taken: it cuts nowhere
-/// else, or not along the curve, or a cut runs from the curve to somewhere else, or passes so near
-/// that half way to it is no further than `lies`.
+/// faces along, each through its points; one off this curve's sheet is another curve's, and says
+/// nothing. One no further than `lies` from the curve is its own; any other is somewhere else the
+/// sheet meets the faces, and the sheet ends half way to the nearest of those on each side.
+///
+/// A cut that runs from the curve itself to somewhere else starts at one of `vertices`, the faces'
+/// own, where the curve's cut is complete (a cone's tip): the sheet ends half way up it, and what
+/// is left of it ends inside the face and parts nothing. Starting anywhere else, it carries the
+/// curve's cut on to an edge, and the sheet may not end.
+///
+/// `None` where the whole sweep is to be taken: for such a cut, where it cuts nowhere else or not
+/// along the curve, and where half way to a cut is no further than `lies`.
 #[must_use]
 pub fn span_beside_cuts(
     line: &[Point3],
     dir: Vec3,
     cuts: &[Vec<Point3>],
+    vertices: &[Point3],
     lies: f64,
 ) -> Option<[f64; 2]> {
     let (mut low, mut high, mut own) = (f64::NEG_INFINITY, f64::INFINITY, false);
     for cut in cuts {
-        let (mut least, mut most) = (f64::INFINITY, f64::NEG_INFINITY);
-        for q in cut_points(cut) {
-            let h = height_over(line, dir, q, lies)?;
-            (least, most) = (least.min(h), most.max(h));
+        let seen: Option<Vec<(f64, f64)>> = cut_points(cut)
+            .iter()
+            .map(|q| height_over(line, dir, *q, lies))
+            .collect();
+        let seen = seen?;
+        if seen.iter().any(|(off, _)| *off > lies) {
+            continue;
         }
+        let least = seen.iter().map(|s| s.1).fold(f64::INFINITY, f64::min);
+        let most = seen.iter().map(|s| s.1).fold(f64::NEG_INFINITY, f64::max);
         if least >= -lies && most <= lies {
             own = true;
         } else if least > 2.0 * lies {
@@ -164,7 +176,27 @@ pub fn span_beside_cuts(
         } else if most < -2.0 * lies {
             low = low.max(0.5 * most);
         } else {
-            return None;
+            // An end on the curve, at a vertex of the faces.
+            let from_vertex = |q: Option<&Point3>, h: Option<&(f64, f64)>| {
+                h.is_some_and(|h| h.1.abs() <= lies)
+                    && q.is_some_and(|q| vertices.iter().any(|v| v.distance(*q) <= lies))
+            };
+            let away = |h: Option<&(f64, f64)>| h.is_some_and(|h| h.1.abs() > 2.0 * lies);
+            let (first, last) = (seen.first(), seen.last());
+            let (start, end) = (
+                from_vertex(cut.first(), first),
+                from_vertex(cut.last(), last),
+            );
+            if !(start && (end || away(last)) || end && away(first)) {
+                return None;
+            }
+            if least >= -lies && most > 2.0 * lies {
+                high = high.min(0.5 * most);
+            } else if most <= lies && least < -2.0 * lies {
+                low = low.max(0.5 * least);
+            } else {
+                return None;
+            }
         }
     }
     (own && (low.is_finite() || high.is_finite())).then_some([low, high])
@@ -181,11 +213,11 @@ fn cut_points(cut: &[Point3]) -> Vec<Point3> {
     }
 }
 
-/// The height of `q` along the unit sweep `dir` over the curve through `line`, at the point of the
-/// curve nearest `q` as seen along the sweep. Where the curve passes there more than once (within
+/// How far `q` is from the curve through `line` as seen along the unit sweep `dir`, and its height
+/// along the sweep over the curve there. Where the curve passes there more than once (within
 /// `lies`), the smallest height. `None` for a curve of fewer than two points or numbers that are
 /// not finite.
-fn height_over(line: &[Point3], dir: Vec3, q: Point3, lies: f64) -> Option<f64> {
+fn height_over(line: &[Point3], dir: Vec3, q: Point3, lies: f64) -> Option<(f64, f64)> {
     let across = |v: Vec3| v - dir * v.dot(dir);
     let seen: Vec<(f64, f64)> = line
         .iter()
@@ -206,8 +238,8 @@ fn height_over(line: &[Point3], dir: Vec3, q: Point3, lies: f64) -> Option<f64> 
     let nearest = seen.iter().map(|s| s.0).fold(f64::INFINITY, f64::min);
     seen.iter()
         .filter(|s| s.0 <= nearest + lies && s.1.is_finite())
-        .map(|s| s.1)
-        .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+        .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+        .copied()
 }
 
 /// The cosine of the angle between the sweep along `dir` and a face with the unit normal
@@ -1178,6 +1210,7 @@ mod tests {
             &[Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)],
             Vec3::Z,
             &cuts,
+            &[],
             0.01,
         )
     }
@@ -1205,8 +1238,11 @@ mod tests {
         // A curve held off the faces has no cut of its own.
         let line = [Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)];
         let off = vec![Vec3::new(1.0, 0.0, 1.0), Vec3::new(9.0, 0.0, 1.0)];
-        assert_eq!(span_beside_cuts(&line, Vec3::Z, &[off], 0.01), None);
-        assert_eq!(span_beside_cuts(&[], Vec3::Z, &[line.to_vec()], 0.01), None);
+        assert_eq!(span_beside_cuts(&line, Vec3::Z, &[off], &[], 0.01), None);
+        assert_eq!(
+            span_beside_cuts(&[], Vec3::Z, &[line.to_vec()], &[], 0.01),
+            None
+        );
     }
 
     #[test]
@@ -1220,7 +1256,7 @@ mod tests {
         let level = vec![Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0)];
         let cuts = [roof.to_vec(), level];
         assert_eq!(
-            span_beside_cuts(&roof, Vec3::Z, &cuts, 0.01),
+            span_beside_cuts(&roof, Vec3::Z, &cuts, &[], 0.01),
             Some([f64::NEG_INFINITY, 3.0])
         );
         // A curve that passes under itself: over the crossing the nearer height counts.
@@ -1231,11 +1267,11 @@ mod tests {
             Vec3::new(5.0, -5.0, 3.0),
         ];
         assert_eq!(
-            height_over(&twice, Vec3::Z, Vec3::new(5.0, 0.0, 3.0), 0.01),
+            height_over(&twice, Vec3::Z, Vec3::new(5.0, 0.0, 3.0), 0.01).map(|s| s.1),
             Some(0.0)
         );
         assert_eq!(
-            height_over(&twice, Vec3::Z, Vec3::new(5.0, 0.0, 0.0), 0.01),
+            height_over(&twice, Vec3::Z, Vec3::new(5.0, 0.0, 0.0), 0.01).map(|s| s.1),
             Some(0.0)
         );
     }
@@ -1254,5 +1290,19 @@ mod tests {
             Some([Vec3::new(9.5, 5.0, 0.0), Vec3::new(10.5, 5.0, 0.0)])
         );
         assert_eq!(beside(10.1, 5.0), None);
+    }
+
+    /// A cut from the line's end at x = 10 up to 6 over x = 0: half way up it where the faces have a
+    /// vertex there, else the line's cut needs it.
+    #[test]
+    fn a_cut_from_a_vertex_on_the_line_may_be_cut_short() {
+        let line = [Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)];
+        let up = vec![line[1], Vec3::new(0.0, 0.0, 6.0)];
+        let elsewhere = vec![Vec3::new(1.0, 5.0, 0.0), Vec3::new(9.0, 5.0, 1.0)];
+        let cuts = [line.to_vec(), up, elsewhere];
+        let span = |vertices: &[Vec3]| span_beside_cuts(&line, Vec3::Z, &cuts, vertices, 0.01);
+        assert_eq!(span(&[line[1]]), Some([f64::NEG_INFINITY, 3.0]));
+        assert_eq!(span(&[]), None);
+        assert_eq!(span(&[line[0]]), None);
     }
 }

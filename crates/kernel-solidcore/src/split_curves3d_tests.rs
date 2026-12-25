@@ -531,7 +531,8 @@ fn on_cone([a, b, h]: [f64; 3], degrees: f64, up: f64) -> Vec3 {
 fn held_areas(b: &Body, faces: &[usize], wires: Vec<Vec<PathSeg>>) -> Option<Vec<f64>> {
     let through = curves3d_tool(b, faces, wires, None).unwrap();
     let held = open_curves3d_on_faces(b, faces, &through).unwrap()?;
-    Some(areas(&split_faces(b, faces, &held).unwrap()))
+    // A picked face that only the whole sweep met is left whole.
+    Some(areas(&split_faces_where_crossed(b, faces, &held).unwrap().0))
 }
 
 fn assert_areas(got: &[f64], mut want: Vec<f64>, what: &str) {
@@ -565,14 +566,17 @@ fn a_line_along_a_cone_leaves_the_far_side_whole() {
     }
 }
 
-/// Where the line and the far side meet, at a cone's tip on the face, no sheet cuts one and not the
-/// other: the line keeps its whole sweep.
+/// Where the line's cut and the far side's meet at a vertex of the face, a cone's tip, the line cuts
+/// up to the tip only: 60 degrees of the cone's π · 20 · sqrt(20² + 30²).
 #[test]
-fn a_line_to_a_cones_tip_keeps_its_whole_sweep() {
+fn a_line_to_a_cones_tip_leaves_the_far_side_whole() {
     let shape = [20.0, 0.0, 30.0];
     let b = cone_wall(shape, 360.0);
+    let whole = PI * 20.0 * 1300f64.sqrt();
+    assert_areas(&areas(&b), vec![whole], "the cone itself");
     let line = vec![PathSeg::Line { a: on_cone(shape, 60.0, 0.2), b: on_cone(shape, 60.0, 0.7) }];
-    assert_eq!(held_areas(&b, &[0], vec![line]), None);
+    let got = held_areas(&b, &[0], vec![line]).unwrap_or_default();
+    assert_areas(&got, vec![whole / 6.0, whole * 5.0 / 6.0], "to the tip");
 }
 
 /// Several lines in one split each cut where they lie: at 60 and 100 degrees, and at 60 and 240,

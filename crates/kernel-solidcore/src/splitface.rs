@@ -167,7 +167,14 @@ const MAX_SPAN_SAMPLES: usize = 128;
 /// that changes no curve, and for any other tool. Where the tool this gives cuts nothing, `tool`
 /// as it was is the one to split with.
 pub fn curves3d_on_faces(body: &Body, faces: &[usize], tool: &SplitTool<'static>) -> Result<Option<SplitTool<'static>>> {
-    with_spans(tool, |w| span_on_faces(body, faces, w))
+    let SplitTool::Curves3d { wires } = tool else { return Ok(None) };
+    let mut wires = wires.clone();
+    let mut changed = false;
+    for w in &mut wires {
+        w.span = span_on_faces(body, faces, w)?;
+        changed |= w.span.is_some();
+    }
+    Ok(changed.then_some(SplitTool::Curves3d { wires }))
 }
 
 /// `tool` with each open 3D curve that lies on the faces `faces` of `body`, and runs on past its
@@ -177,19 +184,37 @@ pub fn curves3d_on_faces(body: &Body, faces: &[usize], tool: &SplitTool<'static>
 /// cut runs on from the curve's end to the far side in one line, so nothing parts the two. `None`
 /// where that changes no curve, and for any other tool. Where the tool this gives cuts nothing,
 /// `tool` as it was is the one to split with.
+///
+/// The faces are split once with the whole sweeps: the new edges say where each sheet meets them,
+/// and it ends half way to the nearest one away from its curve
+/// ([`solidcore_ops::curve_sweep::span_beside_cuts`]).
 pub fn open_curves3d_on_faces(body: &Body, faces: &[usize], tool: &SplitTool<'static>) -> Result<Option<SplitTool<'static>>> {
-    with_spans(tool, |w| open_span_on_faces(body, faces, w))
-}
-
-/// `tool` with the span `span` gives each of its 3D curves that has none; `None` where it gives
-/// none, and for any other tool.
-fn with_spans(tool: &SplitTool<'static>, span: impl Fn(&SweptCurve) -> Result<Option<[f64; 2]>>) -> Result<Option<SplitTool<'static>>> {
     let SplitTool::Curves3d { wires } = tool else { return Ok(None) };
+    let lies = lies_within(body);
     let mut wires = wires.clone();
+    let mut open = Vec::new();
+    for (i, w) in wires.iter().enumerate().filter(|(_, w)| w.span.is_none()) {
+        if let Some(line) = open_curve_line(body, w, 0.1 * lies)? {
+            open.push((i, w.clone(), line));
+        }
+    }
+    // One cut by all of them says where each one's sheet meets the faces. Only where they are refused
+    // together is each asked alone.
+    let together = match cuts_of(body, faces, open.iter().map(|(_, w, _)| w.clone()).collect())? {
+        Some(cuts) => Some(cuts),
+        None if open.len() > 1 => None,
+        None => return Ok(None),
+    };
+    let vertices: Vec<[f64; 3]> = body.record().vertices.iter().map(|v| v.point).collect();
     let mut changed = false;
-    for w in wires.iter_mut().filter(|w| w.span.is_none()) {
-        w.span = span(w)?;
-        changed |= w.span.is_some();
+    for (i, w, line) in open {
+        let alone = if together.is_none() { cuts_of(body, faces, vec![w.clone()])? } else { None };
+        let Some(cuts) = together.as_ref().or(alone.as_ref()) else { continue };
+        let span = solidcore_ops::curve_sweep::span_beside_cuts(&line, a3(w.along), cuts, &vertices, lies);
+        if let Some(slot) = wires.get_mut(i).filter(|_| span.is_some()) {
+            slot.span = span;
+            changed = true;
+        }
     }
     Ok(changed.then_some(SplitTool::Curves3d { wires }))
 }
@@ -246,21 +271,19 @@ fn hits_along(body: &Body, faces: &[usize], p: Vec3, d: Vec3) -> Result<Option<V
     Ok(hits.map(|hits| hits.iter().filter(|h| faces.contains(&h.face)).map(|h| h.distance).collect()))
 }
 
-/// The span of the sheet of the open curve `w` that cuts the faces `faces` of `body` along the
-/// curve and its continuation alone ([`open_curves3d_on_faces`]). The whole sweep is split with
-/// once: the new edges say where the sheet meets the faces, and it ends half way to the nearest one
-/// away from the curve ([`solidcore_ops::curve_sweep::span_beside_cuts`]). `None` where it keeps
-/// its whole sweep, also where that cuts nothing or is refused. Work that stopped is an error.
-fn open_span_on_faces(body: &Body, faces: &[usize], w: &SweptCurve) -> Result<Option<[f64; 2]>> {
-    let lies = lies_within(body);
-    let Some(line) = open_curve_line(body, w, 0.1 * lies)? else { return Ok(None) };
-    let whole = SplitTool::Curves3d { wires: vec![SweptCurve { span: None, ..w.clone() }] };
-    let Some((split, _)) = unless_stopped(split_if_crossed(body, faces, &whole))?.flatten() else { return Ok(None) };
+/// The lines the whole sweeps of `wires` cut the faces `faces` of `body` along, each through its
+/// points; none where they miss the faces, `None` where the split is refused. Work that stopped is
+/// an error.
+fn cuts_of(body: &Body, faces: &[usize], wires: Vec<SweptCurve>) -> Result<Option<Vec<Vec<[f64; 3]>>>> {
+    if wires.is_empty() {
+        return Ok(None);
+    }
+    let Some(split) = unless_stopped(split_if_crossed(body, faces, &SplitTool::Curves3d { wires }))? else { return Ok(None) };
+    let Some((split, _)) = split else { return Ok(Some(Vec::new())) };
     // The split keeps the lines the body was split along before, first.
     let before = body.split_lines().map_or(0, |lines| lines.len());
-    let cuts: Vec<Vec<[f64; 3]>> =
-        split.split_lines().into_iter().flat_map(|lines| lines.iter().skip(before)).map(|cut| cut.iter().copied().map(a3).collect()).collect();
-    Ok(solidcore_ops::curve_sweep::span_beside_cuts(&line, a3(w.along), &cuts, lies))
+    let new = split.split_lines().into_iter().flat_map(|lines| lines.iter().skip(before));
+    Ok(Some(new.map(|cut| cut.iter().copied().map(a3).collect()).collect()))
 }
 
 /// How far from the faces of `body` a curve on them may be: as far as a closed one may

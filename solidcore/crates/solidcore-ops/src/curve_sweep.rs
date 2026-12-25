@@ -151,11 +151,12 @@ pub fn span_beside_cuts(
     line: &[[f64; 3]],
     dir: [f64; 3],
     cuts: &[Vec<[f64; 3]>],
+    vertices: &[[f64; 3]],
     lies: f64,
 ) -> Option<[f64; 2]> {
     let points = |c: &[[f64; 3]]| c.iter().copied().map(vec).collect::<Vec<Vec3>>();
     let cuts: Vec<Vec<Vec3>> = cuts.iter().map(|c| points(c)).collect();
-    k::span_beside_cuts(&points(line), vec(dir), &cuts, lies)
+    k::span_beside_cuts(&points(line), vec(dir), &cuts, &points(vertices), lies)
 }
 
 /// How a sweep leans to a face ([`k::slant`]).
