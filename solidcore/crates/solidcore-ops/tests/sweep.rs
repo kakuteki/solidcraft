@@ -8643,11 +8643,12 @@ fn zz_wide_lofts_on_one_line() {
         (0.953_089_922_969_332, 0.118_463_442_528_094_5),
     ];
     let mut tally: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    for case in 0..1200 {
+    for case in 0..3000 {
         let kind = case % 3;
         let mut section = |rnd: &mut dyn FnMut(f64, f64) -> f64, snap: bool| -> Vec<ZSide> {
             let q = |v: f64| if snap { (v * 2.0).round() / 2.0 } else { v };
-            let (x0, x1) = (q(rnd(-6.0, -2.0)), q(rnd(2.0, 6.0)));
+            let w = q(rnd(2.0, 6.0));
+            let (x0, x1) = (-w, w);
             let base = ZSide::Line([x0, 0.0], [x1, 0.0]);
             match kind {
                 0 => {
