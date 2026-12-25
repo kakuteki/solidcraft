@@ -82,6 +82,15 @@ const OP: &str = "heal::stitch::p2";
 pub const MAX_TOL_DOUBLINGS: u32 = 2200;
 
 /// `smos_Max` of two doubles (`a > b ? a : b`).
+/// Probe: 0 main, 1 as wide as the test, 2 a rounding margin, 3 the skin's own tolerance.
+pub static RULE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// Probe: stitches, vertices asked, edges found, edges handed to the test, splits, nanoseconds.
+pub static SEEN: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+fn seen(i: usize, n: u64) {
+    if let Some(c) = SEEN.get(i) { c.fetch_add(n, std::sync::atomic::Ordering::Relaxed); }
+}
+fn rule(n: u8) -> bool { RULE.load(std::sync::atomic::Ordering::Relaxed) == n }
+
 fn smos_max(a: f64, b: f64) -> f64 {
     if a > b {
         a
@@ -563,7 +572,9 @@ impl Stitch<'_> {
         b.set_editing_enabled(true);
         let old_doing_boolean = k.context.doing_boolean();
         k.context.set_doing_boolean(true);
+        let started = std::time::Instant::now();
         let r = self.do_stitching_body(k, b, candidate_vertices, candidate_edges, &mut out);
+        seen(5, started.elapsed().as_nanos() as u64);
         // (not upstream, #18166: the joins' covers, on the final trims and faces, while
         // editing is still enabled)
         let r = self.finish_joins(k, b, r);
@@ -618,6 +629,7 @@ impl Stitch<'_> {
         out: &mut Stitching,
     ) -> Result<()> {
         let tol_3d = self.stitch_tol_3d();
+        seen(0, 1);
         k.check_cancelled("heal::stitch::p2::Stitch::do_stitching")?;
         // (not upstream, WR-21540) loose faces: no region but the infinite one, so every
         // region after the gluing is one the gluing made
@@ -737,7 +749,7 @@ impl Stitch<'_> {
                 let mut edge_tree: Tree<EdgeId> = Tree::new_spatial(&brep_bbox);
                 for &e in &edges {
                     let mut ebox = edge_box(k, b, e)?;
-                    if self.per_entity_candidate_split {
+                    if self.per_entity_candidate_split || (rule(1) && !self.strict_tolerance) {
                         ebox.expand_absolute(edge::tolerance(b, e)?);
                     }
                     edge_tree.add_to_spatial_tree(&ebox, Some(e), NodeGeomType::default())?;
@@ -768,13 +780,20 @@ impl Stitch<'_> {
 
                     // for every edge near this vertex
                     let mut vbox = Extent3d::from_point(vertex::point(b, v)?);
-                    let query_tol = if self.per_entity_candidate_split {
+                    let query_tol = if self.per_entity_candidate_split || (rule(1) && !self.strict_tolerance) {
                         smos_max(tol_3d, vertex::tolerance(b, v)?)
                     } else {
                         tol_3d
                     };
                     vbox.expand_absolute(query_tol);
-                    for object in edge_tree.objects_in_box(&vbox)? {
+                    if rule(2) {
+                        let size = brep_bbox.min().length().max(brep_bbox.max().length());
+                        vbox.expand_absolute(16.0 * f64::EPSILON * size);
+                    }
+                    let near = edge_tree.objects_in_box(&vbox)?;
+                    seen(1, 1);
+                    seen(2, near.len() as u64);
+                    for object in near {
                         let e = object.ok_or_else(|| deref("tree object"))?;
 
                         // If we are making a manifold solid only stitch lamina and wire
@@ -801,8 +820,10 @@ impl Stitch<'_> {
                         } else {
                             smos_max(tol_3d, vertex::tolerance(b, v)? + edge::tolerance(b, e)?)
                         };
+                        seen(3, 1);
                         let split =
                             self.edit_test_and_split_edge(k, b, e, vertex::point(b, v)?, this_tol)?;
+                        seen(4, u64::from(split.new_vertex.is_some()));
 
                         // when split created a new vertex
                         if let Some(new_v) = split.new_vertex {
@@ -861,7 +882,7 @@ impl Stitch<'_> {
                         if let Some(new_e) = split.new_edge {
                             // add new edge->curve to edge spatial tree
                             let mut ebox = edge_box(k, b, new_e)?;
-                            if self.per_entity_candidate_split {
+                            if self.per_entity_candidate_split || (rule(1) && !self.strict_tolerance) {
                                 ebox.expand_absolute(edge::tolerance(b, new_e)?);
                             }
                             edge_tree.add_to_spatial_tree(

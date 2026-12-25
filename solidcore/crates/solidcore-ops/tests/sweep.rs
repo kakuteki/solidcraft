@@ -8599,3 +8599,77 @@ fn a_narrow_bump_in_a_straight_spline_side_is_extruded() {
         assert!((got - want).abs() < 1e-7, "{h}: {got}, not {want}");
     }
 }
+
+#[test]
+fn zz_cost_of_the_stitch() {
+    use solidcore::heal::stitch::p2::{RULE, SEEN};
+    use std::sync::atomic::Ordering::Relaxed;
+    rig_fixes();
+    let ring = |n: usize, r: f64, z: f64| -> Vec<Curve> {
+        let pts: Vec<[f64; 3]> = (0..n).map(|i| {
+            let a = TAU * i as f64 / n as f64;
+            [r * det::cos(a), r * det::sin(a), z]
+        }).collect();
+        polygon(&pts)
+    };
+    let tile = |o: [f64; 3], u: [f64; 3], v: [f64; 3]| -> Body {
+        let p = |a: f64, b: f64| [0, 1, 2].map(|k| o[k] + a * u[k] + b * v[k]);
+        planar_faces(&polygon(&[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)])).unwrap()
+    };
+    // a cube of 10 a side as loose tiles, each side m by m
+    let cube = |m: usize| -> Vec<Body> {
+        let h = 10.0 / m as f64;
+        let mut out = Vec::new();
+        for (u, v, w) in [(0, 1, 2), (1, 2, 0), (2, 0, 1)] {
+            for at in [0.0, 10.0] {
+                for i in 0..m {
+                    for j in 0..m {
+                        let (mut o, mut x, mut y) = ([0.0; 3], [0.0; 3], [0.0; 3]);
+                        o[u] = h * i as f64; o[v] = h * j as f64; o[w] = at; x[u] = h; y[v] = h;
+                        out.push(tile(o, x, y));
+                    }
+                }
+            }
+        }
+        out
+    };
+    let (small, large) = (cube(4), cube(8));
+    let prism = loft(&[ring(60, 20.0, 0.0), ring(60, 18.0, 15.0)], 1, true).unwrap();
+    let (_, order) = prism.to_record().unwrap();
+    let jobs: Vec<(&str, Box<dyn Fn() -> [usize; 3] + '_>)> = vec![
+        ("loft, 3 sections of 60 lines", Box::new(|| {
+            loft_leaving(&[ring(60, 20.0, 0.0), ring(60, 15.0, 10.0), ring(60, 18.0, 20.0)], 2, true, [LoftLeave::default(); 2], false).unwrap().counts().unwrap()
+        })),
+        ("loft, 2 sections of 200 lines", Box::new(|| {
+            loft_leaving(&[ring(200, 20.0, 0.0), ring(200, 15.0, 10.0)], 1, true, [LoftLeave::default(); 2], false).unwrap().counts().unwrap()
+        })),
+        ("shell of a 60-sided prism", Box::new(|| {
+            solidcore_ops::offset::shell(&prism, &order, &[0], -1.0).unwrap().counts().unwrap()
+        })),
+        ("sew 96 loose faces, 1e-6", Box::new(|| solidcore_ops::stitch::sew(&small.iter().collect::<Vec<_>>(), 1e-6).unwrap().body.counts().unwrap())),
+        ("sew 384 loose faces, 1e-6", Box::new(|| solidcore_ops::stitch::sew(&large.iter().collect::<Vec<_>>(), 1e-6).unwrap().body.counts().unwrap())),
+        ("sew 384 loose faces, 1e-3", Box::new(|| solidcore_ops::stitch::sew(&large.iter().collect::<Vec<_>>(), 1e-3).unwrap().body.counts().unwrap())),
+    ];
+    for (name, job) in &jobs {
+        let mut times: [Vec<u64>; 4] = Default::default();
+        let mut last: [([usize; 3], [u64; 5]); 4] = Default::default();
+        for turn in 0..21 {
+            for shift in 0..4usize {
+                let r = (turn + shift) % 4;
+                RULE.store(r as u8, Relaxed);
+                for c in &SEEN { c.store(0, Relaxed); }
+                let counts = job();
+                let c: Vec<u64> = SEEN.iter().map(|c| c.load(Relaxed)).collect();
+                times[r].push(c[5]);
+                last[r] = (counts, [c[0], c[1], c[2], c[3], c[4]]);
+            }
+        }
+        for r in 0..4 {
+            times[r].sort_unstable();
+            let t = &times[r];
+            let ([f, e, v], [st, asked, found, tested, split]) = last[r];
+            eprintln!("PROBE cost {name} | rule {} | faces {f} edges {e} vertices {v} | stitches {st} asked {asked} found {found} tested {tested} split {split} | us min {} median {}", ["main", "A", "B", "D"][r], t[0] / 1000, t[10] / 1000);
+        }
+    }
+    RULE.store(0, Relaxed);
+}
