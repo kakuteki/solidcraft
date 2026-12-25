@@ -1139,10 +1139,6 @@ impl Drawing {
     /// parent on the parent's own plane, so it needs no model view to turn. A detail of a section view
     /// keeps its cut ([`Self::resolve_view`]).
     pub fn can_detail(&self, parent: u64) -> Result<()> {
-        // A flat pattern view ends its chain, so there is always room for one view more.
-        if matches!(self.view(parent).map(|view| &view.kind), Some(ViewKind::Flat { .. })) {
-            return Ok(());
-        }
         self.can_project_from(parent)
     }
 
