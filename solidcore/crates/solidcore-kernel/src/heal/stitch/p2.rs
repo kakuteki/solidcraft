@@ -773,7 +773,9 @@ impl Stitch<'_> {
                     } else {
                         tol_3d
                     };
-                    vbox.expand_absolute(query_tol);
+                    // (rounding: a few units in the last place of the largest coordinate)
+                    let size = brep_bbox.min().length().max(brep_bbox.max().length());
+                    vbox.expand_absolute(query_tol + 16.0 * f64::EPSILON * size);
                     for object in edge_tree.objects_in_box(&vbox)? {
                         let e = object.ok_or_else(|| deref("tree object"))?;
 
