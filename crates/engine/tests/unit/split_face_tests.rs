@@ -1303,3 +1303,44 @@ fn a_wall_made_higher_keeps_the_faces_its_split_had() {
     assert_eq!(a.len(), 2, "{a:?}");
     assert!(close(a[0], 60.0 * degree) && close(a[1], 210.0 * degree), "{a:?}");
 }
+
+/// Throwaway: how long a split takes with one line and with ten, and what a split made twice gives.
+#[test]
+fn time_40531() {
+    let rule = std::env::var("SF_RULE").unwrap_or_else(|_| "new".into());
+    let build = |steep: bool, lines: usize| {
+        let mut s = crate::session();
+        let (a, b) = if steep { (32.0, 16.0) } else { (20.0, 20.0) };
+        let plane = json!({"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]});
+        run(&mut s, "sketch.create", json!({"plane": plane, "name": "W"}));
+        run(&mut s, "sketch.line", json!({"points": [[a, 0], [b, 25]]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let axis = json!({"origin": [0, 0, 0], "dir": [0, 0, 1]});
+        run(&mut s, "surface.revolve", json!({"sketch": "W", "curves": ["l1"], "axis": axis, "angle": "360 deg", "body_name": "A"}));
+        run(&mut s, "sketch.create3d", json!({"name": "L"}));
+        let on = |t: f64, up: f64| {
+            let r = a + (b - a) * up;
+            [r * t.det_cos(), r * t.det_sin(), 25.0 * up]
+        };
+        for k in 0..lines {
+            let t = f64::to_radians(8.0 + 17.0 * k as f64);
+            run(&mut s, "sketch.line3d", json!({"points": [on(t, 0.2), on(t, 0.8)]}));
+        }
+        run(&mut s, "sketch.finish", json!({}));
+        (s, on(3.0, 0.5))
+    };
+    for steep in [false, true] {
+        for lines in [1, 1, 1, 10, 10] {
+            let (mut s, pick) = build(steep, lines);
+            let start = std::time::Instant::now();
+            run(&mut s, "solid.split_face", json!({"faces": [pick], "body": "A", "sketch": "L"}));
+            println!("TIME rule {rule} steep {steep} lines {lines}: {:.3} s, {} faces", start.elapsed().as_secs_f64(), body_faces(&mut s, "A").len());
+        }
+    }
+    let mut s = wall_split_by_a_line(270.0);
+    for again in 0..2 {
+        let made =
+            s.execute("solid.split_face", &json!({"faces": [[-10.0, 0.0, 20.0]], "body": "A", "sketch": "L"})).map(|_| ()).map_err(|e| e.to_string());
+        println!("TWICE rule {rule} {again}: {made:?} {:?}", body_faces(&mut s, "A"));
+    }
+}

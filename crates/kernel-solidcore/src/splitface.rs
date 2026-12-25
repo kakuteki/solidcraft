@@ -177,7 +177,16 @@ pub fn curves3d_on_faces(body: &Body, faces: &[usize], tool: &SplitTool<'static>
 /// the cut runs on from the curve's end to the far side in one line, so nothing parts the two. `None` where that changes no curve, and for any other
 /// tool. Where the tool this gives cuts nothing, `tool` as it was is the one to split with.
 pub fn open_curves3d_on_faces(body: &Body, faces: &[usize], tool: &SplitTool<'static>) -> Result<Option<SplitTool<'static>>> {
-    with_spans(tool, |w| open_span_on_faces(body, faces, w))
+    match RULE.with(std::cell::Cell::get).or_else(|| std::env::var("SF_RULE").ok().and_then(|r| r.parse().ok())) {
+        Some(0) => with_spans(tool, |w| span_of_40158(body, faces, w)),
+        Some(9) => Ok(None),
+        _ => with_spans(tool, |w| open_span_on_faces(body, faces, w)),
+    }
+}
+
+thread_local! {
+    /// Throwaway: 0 for #40158, 9 for main, else the new rule.
+    pub static RULE: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
 }
 
 /// `tool` with the span `span` gives each of its 3D curves that has none; `None` where it gives
@@ -267,6 +276,36 @@ fn open_curve_points(body: &Body, w: &SweptCurve) -> Result<Option<Vec<(Vec3, Ve
         (1..=RUN_ON_SAMPLES).map(move |k| cs::run_on_across(a3(at), a3(t), a3(w.along), far * k as f64 / RUN_ON_SAMPLES as f64).map(|p| (v3(p), t)))
     });
     Ok(curve.chain(run_on).collect())
+}
+
+/// Throwaway: #40158's own search.
+fn span_of_40158(body: &Body, faces: &[usize], w: &SweptCurve) -> Result<Option<[f64; 2]>> {
+    use solidcore_ops::curve_sweep as cs;
+    let Some(points) = open_curve_points(body, w)? else { return Ok(None) };
+    let lies = (body.size() * 1e-4).max(1e-6);
+    let (mut on, mut past) = (Vec::new(), Vec::new());
+    for (p, _) in points {
+        // The face there that the sweep crosses most squarely: at a rim, the wall and not its end.
+        let mut foot: Option<(f64, f64)> = None;
+        for f in faces {
+            let Some(at) = unless_stopped(body.point_lies_on_face(*f, p, lies))?.flatten() else { continue };
+            let Some(normal) = unless_stopped(body.face_normal_at(*f, at))?.flatten() else { return Ok(None) };
+            let slant = cs::slant(a3(normal), a3(w.along));
+            if foot.is_none_or(|(_, most)| slant > most) {
+                foot = Some(((at - p).len(), slant));
+            }
+        }
+        let (Some(ahead), Some(behind)) = (hits_along(body, faces, p, w.along)?, hits_along(body, faces, p, -w.along)?) else {
+            return Ok(None);
+        };
+        match foot {
+            Some((off, slant)) => on.push(cs::Crossing { off, slant, ahead, behind }),
+            None => past.push((ahead, behind)),
+        }
+    }
+    let Some([low, high]) = cs::span_on_faces(&on, lies) else { return Ok(None) };
+    let clear = past.iter().all(|(ahead, behind)| ahead.iter().all(|d| *d > high) && behind.iter().all(|d| *d > -low));
+    Ok(clear.then_some([low, high]))
 }
 
 /// The span of the sheet of the open curve `w` that cuts the faces `faces` of `body` along the
