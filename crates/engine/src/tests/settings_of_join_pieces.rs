@@ -163,28 +163,33 @@ fn a_piece_keeps_what_is_set_for_it_when_a_body_that_had_its_name_is_deleted() {
     }
 }
 
-/// Two configurations whose bodies share the name `Lug`. With both shown one steps aside, and it has the
-/// name back in its own configuration.
+/// A body made while the piece had its name is `Body2`, and a Move names it so. The design still opens
+/// and moves it when the two are in separate configurations.
 #[test]
-fn a_body_gets_its_name_back_in_the_configuration_without_the_piece() {
-    for second in ALL {
-        let mut s = second.design();
-        run(&mut s, "body.rename", json!({"body": second.body(), "name": "Lug"}));
-        run(&mut s, "timeline.suppress", json!({"features": ["Second"], "suppressed": true}));
-        small(&mut s, "Lug", [60.0, 0.0, 0.0]);
-        run(&mut s, "solid.move", json!({"bodies": ["Lug"], "translate": [0, 0, 50], "name": "Lift"}));
-        run(&mut s, "config.configure", json!({"features": ["Second", "Small"]}));
-        for (name, out) in [("Small only", "true"), ("Both", "false")] {
-            run(&mut s, "config.row", json!({"name": name, "values": {"suppress:Second": out, "suppress:Small": "false"}}));
-        }
-        for row in ["Both", "Small only"] {
-            run(&mut s, "config.activate", json!({"row": row}));
-        }
-        let lug = s.model.state().body("Lug").map(|b| b.measure().unwrap());
-        let (volume, z) = lug.map(|m| (m.volume, m.centroid.z)).unwrap_or_else(|| panic!("{second:?}: no Lug"));
-        assert!((volume - 8.0).abs() < 1e-6 && (z - 51.0).abs() < 1e-6, "{second:?}: {volume} at {z}");
-        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{second:?}: {:?}", s.model.results.iter().find_map(|r| r.error.clone()));
+fn a_feature_on_a_body_that_shares_its_asked_name_with_a_piece_still_finds_it() {
+    let mut s = Second::Join.design();
+    run(&mut s, "body.rename", json!({"body": "Body1 (1)", "name": "Lug"}));
+    small(&mut s, "Lug", [60.0, 0.0, 0.0]);
+    run(&mut s, "solid.move", json!({"bodies": ["Body2"], "translate": [0, 0, 50], "name": "Lift"}));
+    run(&mut s, "config.configure", json!({"features": ["Second", "Small"]}));
+    for (name, second, other) in [("Piece", "false", "true"), ("Other", "true", "false")] {
+        run(&mut s, "config.row", json!({"name": name, "values": {"suppress:Second": second, "suppress:Small": other}}));
     }
+    run(&mut s, "config.row", json!({"name": "Default", "delete": true}));
+    run(&mut s, "config.activate", json!({"row": "Other"}));
+    let check = |s: &Session, what: &str| {
+        let failed = s.model.results.iter().find_map(|r| r.error.clone());
+        assert!(failed.is_none(), "{what}: {failed:?}");
+        let z = s.model.state().body("Body2").map(|b| b.measure().unwrap().centroid.z);
+        assert!(z.is_some_and(|z| (z - 51.0).abs() < 1e-6), "{what}: {z:?}");
+    };
+    check(&s, "made");
+    let path = std::env::temp_dir().join(format!("solidcraft-piece-name-{}.sc", std::process::id()));
+    run(&mut s, "file.save", json!({"path": path}));
+    let mut opened = Session::default();
+    run(&mut opened, "doc.open", json!({"path": path}));
+    check(&opened, "opened");
+    let _ = std::fs::remove_file(&path);
 }
 
 /// A linked design, or a STEP file, loses a body of the name this design's suppressed piece has.

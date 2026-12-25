@@ -5263,7 +5263,7 @@ impl Session {
         }
         let mut restored = Vec::new();
         let active = doc.marker.unwrap_or(doc.features.len()).min(doc.features.len());
-        let holds = |other: &solidcraft_doc::Feature, base: &str| other.stored_body_names().any(|name| name == base);
+        let holds = |other: &solidcraft_doc::Feature, base: &str| other.body_names.iter().chain(&other.kept_names).any(|name| name == base);
         for feature in &doc.features {
             if matches!(feature.kind, solidcraft_doc::FeatureKind::Import { .. }) {
                 continue;
