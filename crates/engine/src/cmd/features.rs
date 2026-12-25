@@ -8071,7 +8071,7 @@ fn split_face(s: &mut Session, p: &Value) -> Result<Value> {
             drawn_polylines: false,
             whole_curves: true,
             swept_through: false,
-            open_on_side: true,
+            open_on_side: false,
         }
     } else {
         let plane = plane_param(s, p.get("plane"), cmd)?;
