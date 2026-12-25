@@ -1251,3 +1251,91 @@ fn a_wavy_spline_sweeps_parallel_along_a_line_close_to_its_plane() {
         }
     }
 }
+
+#[test]
+fn diag_after_the_wavy_sweep() {
+    use std::io::Write;
+    let short = |r: Result<Value, String>| r.map(|v| format!("ok {v}")).unwrap_or_else(|e| format!("ERR {e}")).replace('\n', " | ").chars().take(330).collect::<String>();
+    let mut out = String::new();
+    for degrees in [25.0f64, 12.0, 8.0, 5.0] {
+        let a = degrees.to_radians();
+        let to = [-21.382 * a.det_cos(), 21.382 * a.det_sin()];
+        let make = |corner: bool| {
+            let mut s = crate::session();
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "P"}));
+            run(&mut s, "sketch.line", json!({"points": [[0, 0], to], "ids": ["way"]}));
+            if corner {
+                run(&mut s, "sketch.line", json!({"points": ["way.end", [-30, 30]], "ids": ["on"]}));
+            }
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "S"}));
+            run(&mut s, "sketch.spline.fit_point", json!({"points": [[-3.0, 0.763], [-1.5, -0.044], [0.0, -2.476], [1.5, 2.031], [3.0, -0.849]]}));
+            run(&mut s, "sketch.finish", json!({}));
+            let path = if corner { json!(["way", "on"]) } else { json!(["way"]) };
+            let r = s.execute("surface.sweep", &json!({"sketch": "S", "curves": ["s1"], "path_sketch": "P", "path": path, "orientation": "parallel", "body_name": "W"})).map_err(|e| e.to_string());
+            (s, r)
+        };
+        let mut say = |what: &str, r: Result<Value, String>| out += &format!("PROBE2 {degrees} {what}: {}\n", short(r));
+        let (s, r) = make(false);
+        say("sweep", r);
+        if s.world_state().unwrap().body("W").is_none() {
+            continue;
+        }
+        let body = s.world_state().unwrap().body("W").unwrap().body.clone();
+        say("the check asked for", solidcraft_kernel::failing_check(&body).map(|c| json!(c.passed())).map_err(|e| e.to_string()));
+        say("the check at a feature's end", solidcraft_kernel::check_kept(&body).map(|()| json!(true)).map_err(|e| e.to_string()));
+        say("corner in the path", make(true).1);
+        let side = [to[0] / 2.0 - 3.0, to[1] / 2.0, 0.763];
+        let on = [to[0] / 2.0, to[1] / 2.0, -2.476];
+        let thick = |t: f64| ("surface.thicken", json!({"bodies": ["W"], "thickness": t, "body_name": "T"}));
+        let block = ("solid.box", json!({"length": 4, "width": to[1] * 0.3, "height": 12, "corner": [to[0] / 2.0 - 2.0, to[1] * 0.35, -6], "operation": "new", "body_name": "B"}));
+        let list: Vec<(&str, Vec<(&str, Value)>)> = vec![
+            ("thicken 0.01", vec![thick(0.01)]),
+            ("thicken 0.0001", vec![thick(0.0001)]),
+            ("offset 0.0001", vec![("surface.offset", json!({"faces": [on], "distance": 0.0001, "body_name": "O"}))]),
+            ("move", vec![("solid.move", json!({"bodies": ["W"], "translate": [5, 0, 0]}))]),
+            ("mirror", vec![("solid.mirror", json!({"bodies": ["W"], "plane": "XY"}))]),
+            ("fillet after thicken", vec![thick(0.01), ("solid.fillet", json!({"edges": [side], "radius": 0.002, "body": "T"}))]),
+            ("cut a block with the thickened wall", vec![thick(0.01), block.clone(), ("solid.combine", json!({"target": "B", "tools": ["T"], "operation": "cut"}))]),
+            ("split a block with the wall", vec![block.clone(), ("solid.split_body", json!({"body": "B", "tool": {"body": "W"}}))]),
+            ("trim with a plane", vec![("surface.trim", json!({"body": "W", "tool": {"plane": {"origin": on, "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}}, "keep": [to[0] * 0.75, to[1] * 0.75, -2.476]}))]),
+            ("extend", vec![("surface.extend", json!({"body": "W", "edges": [side], "distance": 1}))]),
+            ("repair", vec![("body.repair", json!({"body": "W"}))]),
+            (
+                "stitch to a flat sheet",
+                vec![
+                    ("sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "S2"})),
+                    ("sketch.line", json!({"points": [[3.0, -0.849], [8, -0.849]], "ids": ["flat"]})),
+                    ("sketch.finish", json!({})),
+                    ("surface.sweep", json!({"sketch": "S2", "curves": ["flat"], "path_sketch": "P", "path": ["way"], "orientation": "parallel", "body_name": "N"})),
+                    ("surface.stitch", json!({"bodies": ["W", "N"]})),
+                ],
+            ),
+        ];
+        for (what, steps) in list {
+            let (mut s, _) = make(false);
+            let mut last = Ok(json!(null));
+            for (cmd, p) in steps {
+                last = s.execute(cmd, &p).map_err(|e| format!("{cmd}: {e}"));
+                if last.is_err() {
+                    break;
+                }
+            }
+            say(what, last);
+        }
+        let step = format!("/tmp/wave{degrees}.step");
+        let (mut s, _) = make(false);
+        say("export", s.execute("file.export", &json!({"path": step})).map_err(|e| e.to_string()));
+        let mut back = crate::session();
+        say("import into a new design", back.execute("file.insert_step", &json!({"path": step})).map(|v| v["warnings"].clone()).map_err(|e| e.to_string()));
+        let kinds = std::fs::read_to_string(&step).unwrap();
+        say("surface in the file", Ok(json!([kinds.contains("SURFACE_OF_LINEAR_EXTRUSION"), kinds.contains("B_SPLINE_SURFACE")])));
+        let sc = format!("/tmp/wave{degrees}.sc");
+        say("save", s.execute("doc.save", &json!({"path": sc})).map(|_| json!(true)).map_err(|e| e.to_string()));
+        let mut again = crate::session();
+        say("open", again.execute("doc.open", &json!({"path": sc})).map(|v| v["warnings"].clone()).map_err(|e| e.to_string()));
+        let settled = again.settle_recheck(true);
+        say("settled", Ok(json!([settled, measure(&again, "W").area])));
+    }
+    std::io::stderr().write_all(out.as_bytes()).unwrap();
+}
