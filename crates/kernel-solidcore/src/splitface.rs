@@ -1225,7 +1225,11 @@ pub fn split_piece_sides(split: &Body, faces: &[usize], tool: &SplitTool) -> Res
         SplitTool::Curves3d { wires } => wires.iter().map(|w| sides_at_curve(split, faces, w)).collect::<Result<_>>()?,
         _ => Vec::new(),
     };
-    let points = inner_points(split)?;
+    // `[left, right]` of curve `k` for the piece `i`, where the piece meets it.
+    let met = |k: usize, i: usize| at_curve.get(k).and_then(Option::as_ref).and_then(|met| met.get(i)).filter(|met| met.contains(&true));
+    // A point inside each face of the body is found only for a piece some field is asked about.
+    let all_met = (0..fields.len()).all(|k| (0..faces.len()).all(|i| met(k, i).is_some()));
+    let points = if all_met { Vec::new() } else { inner_points(split)? };
     let tol = (split.size() * 1e-6).max(1e-9);
     let sides = faces
         .iter()
@@ -1238,8 +1242,7 @@ pub fn split_piece_sides(split: &Body, faces: &[usize], tool: &SplitTool) -> Res
                 .enumerate()
                 .map(|(k, (field, (_, ahead)))| {
                     let ahead = (*ahead)?;
-                    let met = at_curve.get(k).and_then(Option::as_ref).and_then(|met| met.get(i));
-                    if let Some([left, right]) = met.filter(|met| met.contains(&true)) {
+                    if let Some([left, right]) = met(k, i) {
                         // A piece on both sides of the curve is on neither.
                         return (left != right).then_some(*left == ahead);
                     }
