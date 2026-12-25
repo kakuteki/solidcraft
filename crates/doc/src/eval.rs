@@ -14049,7 +14049,7 @@ impl Model {
                     && !cut_short
                     && !internal
                     && !(unretried && error.is_some())
-                    && !names_design_places(error.as_deref())
+                    && !(names_design_places(error.as_deref()) && replayed && !replayed)
                     && (!replayed || self.kept.0.is_some())
                 {
                     let whole = CachedEval {
