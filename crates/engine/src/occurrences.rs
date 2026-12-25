@@ -515,16 +515,6 @@ impl Session {
         self.world_state().map(|world| world.bodies.iter().map(|b| (b.feature, b.name.clone())).collect()).unwrap_or_default()
     }
 
-    /// The names each feature holds, for a delete to tell which go with it: those it stores
-    /// ([`solidcraft_doc::Feature::stored_body_names`]), and those of the pieces a join splits off
-    /// now. Such a piece counts as made by its target's feature, and has no name stored until it is
-    /// renamed.
-    pub(crate) fn held_body_names(&self) -> Vec<(u64, Vec<String>)> {
-        let pieces = |id: u64| self.model.result(id).filter(|r| !r.skipped).map(|r| r.state.split_off(id)).unwrap_or_default();
-        let held = |f: &solidcraft_doc::Feature| (f.id, f.stored_body_names().chain(pieces(f.id)).cloned().collect());
-        self.doc.features.iter().map(held).collect()
-    }
-
     /// Forget how the deleted bodies `gone` were shown (hidden, locked, see-through), so a later
     /// body given one of their names starts shown. A name a body or a feature still holds stays.
     /// The delete's undo step keeps what it was.
@@ -534,7 +524,7 @@ impl Session {
         for body in &world.bodies {
             gone.remove(&body.name);
         }
-        for name in self.doc.features.iter().flat_map(solidcraft_doc::Feature::stored_body_names) {
+        for name in self.doc.features.iter().flat_map(|f| f.body_names.iter().chain(&f.kept_names)) {
             gone.remove(name);
         }
         self.forget_display_of(&gone);
@@ -553,7 +543,7 @@ impl Session {
         if gone.is_empty() || doc.occurrences.is_empty() {
             return out;
         }
-        let held: std::collections::HashSet<&String> = self.doc.features.iter().flat_map(solidcraft_doc::Feature::stored_body_names).collect();
+        let held: std::collections::HashSet<&String> = self.doc.features.iter().flat_map(|f| f.body_names.iter().chain(&f.kept_names)).collect();
         let mut by_component: std::collections::HashMap<u64, Vec<&str>> = std::collections::HashMap::new();
         for (feature, name) in gone.iter().filter(|(_, name)| !held.contains(name)) {
             by_component.entry(doc.body_component(name, *feature)).or_default().push(name);
