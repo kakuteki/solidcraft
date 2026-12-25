@@ -11,15 +11,15 @@ fn shown(s: &Session) -> Bodies {
 /// Throwaway: random bars with blocks joined along edges and later features, each with three renames.
 #[test]
 fn probe_random_renames() {
-    let mut seed = 0x2545_F491_4F6C_DD1D_u64;
-    let mut next = |n: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed % n
-    };
     let mut tally = BTreeMap::<String, [usize; 3]>::new();
-    for k in 0..240 {
+    for k in 0..400_u64 {
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64 ^ (k + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mut next = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
         let mut s = Session::default();
         let length = 15 + next(30);
         run(&mut s, "solid.box", json!({"length": length, "width": 10, "height": 10, "corner": [0, 0, 0], "body_name": "Body1", "name": "Bar"}));
@@ -71,6 +71,10 @@ fn probe_random_renames() {
             let failed: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
             let same = found.len() == want.len()
                 && found.iter().zip(&want).all(|((a, (v, p)), (b, (w, q)))| a == b && (v - w).abs() < 1e-5 && (0..3).all(|i| (p[i] - q[i]).abs() < 1e-5));
+            // Nothing in the design names a piece of a join that is out: it may be numbered after the new name.
+            let named = |b: &str| b != "Body1" && s.doc.features.iter().any(|f| serde_json::to_string(f).unwrap().contains(&format!("\"{b}\"")));
+            let sizes = |b: &Bodies| { let mut v: Vec<i64> = b.values().map(|b| (b.0 * 1e3).round() as i64).collect(); v.sort_unstable(); v };
+            let same = same || bar_first && !before.keys().any(|b| named(b)) && sizes(&found) == sizes(&want);
             if renamed.is_err() || !failed.is_empty() || !same {
                 eprintln!("PROBE {k} {kind} step {step} marker {bar_first}: {old} to {new}: {:?} {failed:?} {found:?}, not {want:?}", renamed.err().map(|e| e.to_string()));
                 ok = false;
