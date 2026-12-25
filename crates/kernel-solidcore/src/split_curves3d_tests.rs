@@ -510,3 +510,113 @@ fn an_open_curve_with_no_far_side_or_leaving_the_wall_keeps_its_whole_sweep() {
     let arc = vec![PathSeg::Arc { a: on_wall(40.0, 20.0), center: Vec3::new(0.0, 0.0, 20.0), axis: Vec3::Z, angle: FRAC_PI_2 / 2.0 }];
     assert!(!held(&wall(270.0), arc));
 }
+
+/// Throwaway for #40531: random walls and curves, split by the rule of #40158 (0) and two others.
+#[test]
+fn try_40531_random_walls() {
+    let mut seed = 40531u64;
+    let mut rnd = |lo: f64, hi: f64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        lo + (hi - lo) * ((seed >> 11) as f64 / (1u64 << 53) as f64)
+    };
+    let mut tally: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut spent = [0.0f64; 3];
+    for (kind, count) in
+        [("issue", 1), ("cone", 300), ("near45", 100), ("steep", 60), ("part", 120), ("cylinder", 100), ("round", 60), ("sphere", 100)]
+    {
+        for i in 0..count {
+            let h = if kind == "issue" { 24.847152421900212 } else { rnd(8.0, 45.0) };
+            let (mut a, mut b) = (rnd(5.0, 45.0), rnd(5.0, 45.0));
+            match kind {
+                "issue" => (a, b) = (32.72221740952939, 16.420977911238943),
+                "near45" => b = a + h * rnd(0.85, 1.18),
+                "steep" => b = a + h * rnd(1.2, 3.0),
+                "cylinder" => b = a,
+                _ => {}
+            }
+            let turn = if kind == "part" { rnd(1.1 * PI, 1.95 * PI) } else { TAU };
+            let at = rnd(0.1, 0.9) * turn;
+            let sphere = kind == "sphere";
+            let rad = a;
+            let (t0, t1) = (rnd(-1.2, -0.1), rnd(0.1, 1.2));
+            let profile = if sphere {
+                Seg2::Arc { center: Vec2::ZERO, radius: rad, start: t0, sweep: t1 - t0 }
+            } else {
+                Seg2::Line { a: Vec2::new(a, 0.0), b: Vec2::new(b, h) }
+            };
+            let Ok(body) = revolve_sheet(&Plane::XZ, &[vec![profile]], Vec2::ZERO, Vec2::Y, 0.0, turn) else {
+                *tally.entry(format!("{kind}: not built")).or_default() += 1;
+                continue;
+            };
+            // The way the sheet turns, read off its own shape.
+            let on = |s: f64, g: f64| {
+                let (r, z) = if sphere { (rad * g.det_cos(), rad * g.det_sin()) } else { (a + (b - a) * g, h * g) };
+                Vec3::new(r * (s * at).det_cos(), r * (s * at).det_sin(), z)
+            };
+            let mid = if sphere { 0.5 * (t0 + t1) } else { 0.5 };
+            let s = if body.face_within(on(1.0, mid), 1e-6).ok().flatten().is_some() { 1.0 } else { -1.0 };
+            let (g0, g1) = if sphere { (t0, t1) } else { (rnd(0.05, 0.4), rnd(0.6, 0.95)) };
+            let wire = if sphere {
+                // A meridian from rim to rim.
+                let axis = Vec3::new((s * at).det_sin(), -(s * at).det_cos(), 0.0);
+                PathSeg::Arc { a: on(s, g0), center: Vec3::ZERO, axis, angle: g1 - g0 }
+            } else if kind == "round" {
+                let p = on(s, g0);
+                PathSeg::Arc { a: p, center: Vec3::new(0.0, 0.0, p.z), axis: Vec3::Z, angle: rnd(0.3, 1.5) }
+            } else {
+                PathSeg::Line { a: on(s, g0), b: on(s, g1) }
+            };
+            let area: f64 = areas(&body).iter().sum();
+            let share = at / turn;
+            let mut want = [area * share, area * (1.0 - share)];
+            want.sort_by(f64::total_cmp);
+            let through = match curves3d_tool(&body, &[0], vec![vec![wire]], None) {
+                Ok(t) => t,
+                Err(e) => {
+                    *tally.entry(format!("{kind}: no tool: {e}")).or_default() += 1;
+                    continue;
+                }
+            };
+            let mut got: Vec<(String, Vec<f64>)> = Vec::new();
+            for rule in 0..3u8 {
+                crate::splitface::RULE.with(|r| r.set(rule));
+                let start = std::time::Instant::now();
+                let held = open_curves3d_on_faces(&body, &[0], &through);
+                spent[usize::from(rule)] += start.elapsed().as_secs_f64();
+                let (how, made) = match held {
+                    Ok(Some(t)) => match split_faces(&body, &[0], &t) {
+                        Ok(b) => ("held", Ok(b)),
+                        Err(_) => ("fell back", split_faces(&body, &[0], &through)),
+                    },
+                    Ok(None) => ("whole", split_faces(&body, &[0], &through)),
+                    Err(_) => ("error", split_faces(&body, &[0], &through)),
+                };
+                let a = made.map(|b| areas(&b)).unwrap_or_default();
+                let right = a.len() == 2 && rel(a[0], want[0]) < 1e-6 && rel(a[1], want[1]) < 1e-6;
+                got.push((format!("{how} {} {}", a.len(), if right { "right" } else { "-" }), a));
+            }
+            crate::splitface::RULE.with(|r| r.set(0));
+            let key = format!("{kind}: 0 {} | 1 {} | 2 {}", got[0].0, got[1].0, got[2].0);
+            // Where rule 0 was right, the others must give the same areas.
+            for k in 1..3 {
+                let same = got[k].1.len() == got[0].1.len() && got[k].1.iter().zip(&got[0].1).all(|(x, y)| rel(*x, *y) < 1e-6);
+                if got[0].0.contains("right") && !same {
+                    println!("CHANGED {kind} {i} rule {k}: {:?} {:?}", got[0], got[k]);
+                }
+            }
+            if kind != "round" && (!got[1].0.contains("right") || !got[2].0.contains("right")) {
+                let half = ((a - b).abs() / h).det_atan2(1.0).to_degrees();
+                println!(
+                    "LEFT {kind} {i}: a {a:.3} b {b:.3} h {h:.3} half angle {half:.2} at {:.1} turn {:.1} t {t0:.2} {t1:.2} {key}",
+                    at.to_degrees(),
+                    turn.to_degrees()
+                );
+            }
+            *tally.entry(key).or_default() += 1;
+        }
+    }
+    println!("SPENT {spent:?}");
+    for (k, n) in &tally {
+        println!("TALLY {n:4} {k}");
+    }
+}
