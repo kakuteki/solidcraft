@@ -2899,7 +2899,12 @@ fn onto_panels(
                         continue;
                     }
                     let recess = Recess { panel: p, region: r.clone(), far, depth: *depth };
+                    let clock = std::time::Instant::now();
+                    let by_levels = lost_by_levels(sk, &dev, &laid, &recess, tol)?;
+                    let levels_ms = clock.elapsed().as_secs_f64() * 1e3;
+                    let clock = std::time::Instant::now();
                     let lost = lost_in_bends(sk, &dev, &laid, &recess, tol)?;
+                    eprintln!("LOST levels_ms {levels_ms:.3} bisect_ms {:.3} shares {by_levels} {lost}", clock.elapsed().as_secs_f64() * 1e3);
                     if lost > LOST_IN_BENDS {
                         return Err("can't be kept in the sheet yet: it reaches a bend or a seam".into());
                     }
@@ -3365,6 +3370,50 @@ fn lost_in_bends(sk: &SurfaceSheet, dev: &Development, pieces: &[(Piece, Region2
         }
         if looked > 0 {
             lost += g.area() * missed / f64::from(looked);
+        }
+    }
+    Ok(lost / whole)
+}
+
+fn lost_by_levels(sk: &SurfaceSheet, dev: &Development, pieces: &[(Piece, Region2)], recess: &Recess, tol: f64) -> std::result::Result<f64, String> {
+    const GRID: (u32, u32) = (32, 32);
+    let Some(at) = dev.placements.get(recess.panel).copied().flatten() else { return Ok(0.0) };
+    let (flat, back) = (at.region(&recess.region), at.inverse());
+    let mut on_bends: Vec<(usize, Region2)> = Vec::new();
+    for (piece, region) in pieces {
+        let Piece::Zone(z) = *piece else { continue };
+        let Some(zone) = dev.zones.get(z) else { continue };
+        let shared =
+            planar_regions_boolean(std::slice::from_ref(&flat), std::slice::from_ref(region), BoolOp::Intersect, tol).map_err(|e| e.to_string())?;
+        on_bends.extend(shared.into_iter().map(|g| (zone.joint, g)));
+    }
+    // A zero test on a computed area, not a geometric tolerance.
+    let slack = tol * 10.0 * perimeter(std::slice::from_ref(&flat)).max(1.0);
+    let whole = flat.area();
+    let bent: f64 = on_bends.iter().map(|(_, g)| g.area()).sum();
+    if bent <= slack || whole - bent <= slack {
+        return Ok(0.0);
+    }
+    let fold = crate::sheet_surface_convert::fold_onto(&sk.sheet, dev, &sk.places).map_err(|e| e.to_string())?;
+    let Some(frame) = fold.places.get(recess.panel).copied().flatten() else { return Ok(0.0) };
+    let t = sk.sheet.thickness;
+    let from = if recess.far { t - recess.depth } else { 0.0 };
+    let levels: Vec<f64> = (0..256_u32).map(|k| from + recess.depth * (f64::from(k) + 0.5) / f64::from(256_u32)).collect();
+    let mut lost = 0.0;
+    for (joint, g) in &on_bends {
+        let Some(bend) = fold.bends.get(*joint).and_then(Option::as_ref) else { continue };
+        let b = loop_box(&g.outer);
+        let (mut looked, mut missed) = (0_u32, 0_u32);
+        for q in cad_geom::sketch::points_over(b.min, b.max, GRID).into_iter().filter(|q| region_holds(g, *q)) {
+            let c = back.point(q);
+            for level in &levels {
+                let metal = bend.unwrapped(frame.point(Vec3::new(c.x, c.y, *level))).is_some_and(|(_, depth, _)| (0.0..=t).contains(&depth));
+                looked += 1;
+                missed += u32::from(!metal);
+            }
+        }
+        if looked > 0 {
+            lost += g.area() * f64::from(missed) / f64::from(looked);
         }
     }
     Ok(lost / whole)

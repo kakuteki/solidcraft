@@ -17719,3 +17719,42 @@ fn a_flange_beside_a_cut_with_a_rounded_corner_keeps_the_strip() {
         }
     }
 }
+
+#[test]
+fn probe_the_reviewers_table() {
+    for degrees in [90.0, 150.0] {
+        for x in [96.0, 97.0, 98.0, 99.0, 100.0] {
+            let (mut s, folded) = unfolded_beside_a_bend(2.0, 4.0, degrees);
+            let flat = exact_volume(&s);
+            let cut = json!({"corner": [x, 21, -20], "length": 4, "width": 6, "height": 20.5, "operation": "cut"});
+            match s.execute("solid.box", &cut) {
+                Err(e) => eprintln!("PROBE {degrees} {x}: refused {e}"),
+                Ok(out) => {
+                    let taken = flat - exact_volume(&s);
+                    run(&mut s, "sheet.refold", json!({}));
+                    eprintln!("PROBE {degrees} {x}: flat {taken:.3} folded {:.3} warning {}", folded - exact_volume(&s), out["warning"]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn probe_time() {
+    for n in [1, 50, 50, 1] {
+        let mut s = Session::default();
+        run(&mut s, "sheet.manage_rules", json!({"name": "r", "thickness": 2, "k_factor": 0.5, "bend_radius": 4, "active": true}));
+        base(&mut s, 100.0, 600.0);
+        run(&mut s, "sheet.flange", json!({"edges": [[100, 300, 2]], "height": 70, "angle": "150 deg", "position": "outside"}));
+        run(&mut s, "sheet.unfold", json!({}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "P"}));
+        for i in 0..n {
+            let y = 10.0 + 11.0 * f64::from(i);
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [97, y], "p1": [101, y + 6.0]}));
+        }
+        run(&mut s, "sketch.finish", json!({}));
+        let clock = std::time::Instant::now();
+        let out = run(&mut s, "solid.extrude", json!({"sketch": "P", "distance": 0.5, "operation": "cut"}));
+        eprintln!("TIME {n} recesses: cut {:.1} ms, warning {}", clock.elapsed().as_secs_f64() * 1e3, out["warning"]);
+    }
+}
