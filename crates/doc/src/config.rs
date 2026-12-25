@@ -651,7 +651,7 @@ impl Document {
         }
         let limit = self.marker.unwrap_or(self.features.len()).min(self.features.len());
         // Whether `other` holds or asks for `base`, as a body's name or a kept body's.
-        let names_of = |other: &crate::Feature, base: &str| other.body_names.iter().chain(&other.kept_names).any(|n| n == base);
+        let names_of = |other: &crate::Feature, base: &str| other.stored_body_names().any(|n| n == base);
         let requests = |other: &crate::Feature, base: &str| other.requested_body_names.iter().chain(&other.requested_kept_names).any(|n| n == base);
         let mut claimed = BTreeSet::new();
         // Per feature: whether the names are the kept bodies', and the names restored.

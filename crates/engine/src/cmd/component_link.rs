@@ -1362,12 +1362,8 @@ pub(super) fn read_left_out_bodies_with_repairs(
             });
         }
         let mut realigned = None;
-        let other_bodies: std::collections::HashSet<String> = doc
-            .features
-            .iter()
-            .filter(|other| other.id != link.feature)
-            .flat_map(|other| other.body_names.iter().filter(|n| !n.is_empty()).cloned())
-            .collect();
+        let other_bodies: std::collections::HashSet<String> =
+            doc.features.iter().filter(|other| other.id != link.feature).flat_map(|other| other.stored_body_names().cloned()).collect();
         let mut unpinned_inherited = if !step_file { realign_unpinned_inherited(doc, &link.inherited, &feature.body_names) } else { None };
         let new_source_names = feature.body_names.clone();
         let names_before = doc.feature(link.feature).map(|f| f.body_names.clone()).unwrap_or_default();
@@ -4439,7 +4435,7 @@ fn prune_removed_hidden_bodies(
         .features
         .iter()
         .filter(|f| f.id != feature)
-        .flat_map(|f| f.body_names.iter().map(String::as_str))
+        .flat_map(|f| f.stored_body_names().map(String::as_str))
         .chain(s.doc.feature(feature).into_iter().flat_map(|f| f.body_names.iter().map(String::as_str)))
         .chain(other_bodies.iter().map(String::as_str))
         .chain(s.doc.body_components.keys().map(String::as_str))
@@ -7839,7 +7835,7 @@ fn feature_body_context_excluding(
         .collect();
     for f in &s.doc.features {
         if f.id != feature {
-            other_bodies.extend(f.body_names.iter().filter(|n| !n.is_empty()).cloned());
+            other_bodies.extend(f.stored_body_names().cloned());
         }
     }
     (effective, other_bodies)
@@ -7880,7 +7876,7 @@ fn stale_body_names<'a>(
         .features
         .iter()
         .filter(|f| f.id != feature)
-        .flat_map(|f| f.body_names.iter().map(String::as_str))
+        .flat_map(|f| f.stored_body_names().map(String::as_str))
         .chain(other_bodies.iter().map(String::as_str))
         .chain(doc.body_components.keys().map(String::as_str))
         .collect();
