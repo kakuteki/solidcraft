@@ -7662,12 +7662,6 @@ fn set_request(requests: &mut Vec<String>, slot: usize, name: &str) {
 }
 
 impl Feature {
-    /// Every name the feature stores for a body: those of the bodies it makes, of the material a cut
-    /// keeps and of the pieces a join splits off. A piece never renamed has none stored.
-    pub fn stored_body_names(&self) -> impl Iterator<Item = &String> {
-        self.body_names.iter().chain(&self.kept_names).chain(&self.split_names).filter(|name| !name.is_empty())
-    }
-
     /// Whether this feature dynamically resolves any body, tool, or target inputs from upstream
     /// features (via `FeatureKind` feature-body lists or `Feature::participant_features`).
     pub fn has_feature_body_inputs(&self) -> bool {
