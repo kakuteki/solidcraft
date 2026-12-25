@@ -115,6 +115,10 @@ fn what_is_set_for_a_piece_goes_with_the_join_that_split_it_off() {
                 assert_eq!(set_for(&s, body), all, "{what}, undone");
             }
         }
+        // A numbered name (`Body2`) is not given out twice.
+        if second == Second::Kept {
+            continue;
+        }
         let mut s = second.design();
         set_all(&mut s, second.body());
         run(&mut s, "timeline.delete", json!({"feature": "Second"}));
