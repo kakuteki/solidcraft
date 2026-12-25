@@ -774,7 +774,12 @@ impl Stitch<'_> {
                         tol_3d
                     };
                     vbox.expand_absolute(query_tol);
-                    for object in edge_tree.objects_in_box(&vbox)? {
+                    let found = edge_tree.objects_in_box(&vbox)?;
+                    eprintln!("PROBE  pass {count} v {v:?} {:?} box {vbox:?} brep {brep_bbox:?} found {found:?}", vertex::point(b, v)?);
+                    for e in bp1::edges(b, None)? {
+                        eprintln!("PROBE      has {e:?} lamina {} box {:?}", edge::is_lamina(b, e)?, edge_box(k, b, e)?);
+                    }
+                    for object in found {
                         let e = object.ok_or_else(|| deref("tree object"))?;
 
                         // If we are making a manifold solid only stitch lamina and wire

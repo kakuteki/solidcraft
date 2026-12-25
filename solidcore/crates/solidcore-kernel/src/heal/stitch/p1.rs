@@ -737,6 +737,7 @@ fn test_and_split_edge_with(
         SolverOperation::Minimize,
     )?;
     out.dist_to_edge = dropped.distance;
+    eprintln!("PROBE   drop {point:?} on {e:?} {domain:?} tol {tol:e} zone {zone_tol_3d:e}: success {} t {:.17e} dist {:e}", dropped.success, dropped.parameter, dropped.distance);
 
     // Check far from curve.
     let this_tol = smos_max(tol, zone_tol_3d);
@@ -748,6 +749,7 @@ fn test_and_split_edge_with(
     // Check on the interior (status ignored upstream, where a failure reports not
     // interior; passed on here, WR-658).
     let interior = check_interior_edge(k, b, e, dropped.parameter, this_tol)?;
+    eprintln!("PROBE     interior {interior}");
     if !interior {
         out.reason = SplitReason::CloseToBoundary;
         return Ok(out);
@@ -757,7 +759,8 @@ fn test_and_split_edge_with(
     let (e1, e2, new_v) = match split(k, b, e, dropped.parameter) {
         Ok(r) => r,
         Err(err) if err.is_unported_or_cancelled() => return Err(err),
-        Err(_) => {
+        Err(err) => {
+            eprintln!("PROBE     SPLIT FAILED {err:?}");
             // most probable reason; don't really care too much.
             out.reason = SplitReason::CloseToBoundary;
             return Ok(out);
