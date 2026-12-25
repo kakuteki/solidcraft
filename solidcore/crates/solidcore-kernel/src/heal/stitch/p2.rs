@@ -737,7 +737,7 @@ impl Stitch<'_> {
                 let mut edge_tree: Tree<EdgeId> = Tree::new_spatial(&brep_bbox);
                 for &e in &edges {
                     let mut ebox = edge_box(k, b, e)?;
-                    if self.per_entity_candidate_split {
+                    if !self.strict_tolerance {
                         ebox.expand_absolute(edge::tolerance(b, e)?);
                     }
                     edge_tree.add_to_spatial_tree(&ebox, Some(e), NodeGeomType::default())?;
@@ -768,7 +768,7 @@ impl Stitch<'_> {
 
                     // for every edge near this vertex
                     let mut vbox = Extent3d::from_point(vertex::point(b, v)?);
-                    let query_tol = if self.per_entity_candidate_split {
+                    let query_tol = if !self.strict_tolerance {
                         smos_max(tol_3d, vertex::tolerance(b, v)?)
                     } else {
                         tol_3d
@@ -861,7 +861,7 @@ impl Stitch<'_> {
                         if let Some(new_e) = split.new_edge {
                             // add new edge->curve to edge spatial tree
                             let mut ebox = edge_box(k, b, new_e)?;
-                            if self.per_entity_candidate_split {
+                            if !self.strict_tolerance {
                                 ebox.expand_absolute(edge::tolerance(b, new_e)?);
                             }
                             edge_tree.add_to_spatial_tree(
