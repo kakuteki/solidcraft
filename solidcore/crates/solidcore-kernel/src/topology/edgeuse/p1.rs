@@ -1108,12 +1108,21 @@ pub(crate) fn gap_on_trim(
     let (Some(curve), Some(surface)) = (rec.curve.as_ref(), face.surface.as_ref()) else {
         return Ok(None);
     };
-    Ok(
-        GapFunction::crv_srf(xsect_tol, curve, &rec.interval, surface, 20)
-            .longest_sample_to_trim(k, trim)?
-            .filter(|&(_, _, on_trim)| on_trim < gap),
-    )
+    let r = GapFunction::crv_srf(xsect_tol, curve, &rec.interval, surface, 20).longest_sample_to_trim(k, trim)?;
+    gaplog(&format!("over drop={gap:e} trim={:e} tol={:e} took={}", r.map_or(f64::NAN, |x| x.2), rec.tolerance, r.is_some_and(|x| x.2 < gap)));
+    Ok(r.filter(|&(_, _, on_trim)| on_trim < gap))
 }
+/// throwaway
+pub(crate) fn gaplog(line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open("/tmp/gap38626.log") {
+        let t = std::thread::current();
+        let exe = std::env::args().next().unwrap_or_default();
+        let exe = exe.rsplit('/').next().unwrap_or("").to_owned();
+        let _ = f.write_all(format!("{exe} {} {line}\n", t.name().unwrap_or("-")).as_bytes());
+    }
+}
+static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// [`calc_max_edge_face_gap`], held to the edge's UV trim ([`gap_on_trim`]) when `by_trim`.
 fn edge_face_gap(
@@ -1211,6 +1220,8 @@ fn edge_face_gap(
     // set Edge/Face gap - assigns m_pEdgeuse, m_dEdgeT and m_sFaceUV and computes the
     // gap
     let mut gap = EdgeFaceGap::with(k, b, Some(eu), edge_t, Some(face_uv))?;
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if n % 500 == 0 || n == 1 { gaplog(&format!("calls {n} pid={}", std::process::id())); }
     if by_trim {
         if let Some((edge_t, face_uv, _)) = gap_on_trim(k, b, eu, gap.gap_3d)? {
             gap = EdgeFaceGap::with(k, b, Some(eu), edge_t, Some(face_uv))?;

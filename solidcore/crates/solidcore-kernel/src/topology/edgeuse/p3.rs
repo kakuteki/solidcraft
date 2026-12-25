@@ -1099,6 +1099,7 @@ pub fn fit_tolerance(k: &Kernel, b: &mut Brep, e: EdgeId) -> Result<f64> {
     // content (#20158); a failed calculation, ignored as `GetMaxEdgeFaceGap` ignores it, adds
     // no gap)
     let mut gap = 0.0_f64;
+    let mut gap_was = 0.0_f64;
     let mut measured_faces = std::collections::BTreeSet::new();
     let mut edge_digest: Option<Option<Digest>> = None;
     for eu in b.edge(e)?.edgeuses.clone() {
@@ -1158,6 +1159,7 @@ pub fn fit_tolerance(k: &Kernel, b: &mut Brep, e: EdgeId) -> Result<f64> {
             };
             // (held to the edge's own trim as the cached gap is, which the memo's key does not
             // hold: tangency-labs/solidcraft#38626)
+            if let Some(g) = measured { if g > gap_was { gap_was = g; } }
             let measured = match measured {
                 Some(g) => {
                     Some(eu1::gap_on_trim(k, b, eu, g)?.map_or(g, |(_, _, on_trim)| on_trim))
@@ -1174,6 +1176,15 @@ pub fn fit_tolerance(k: &Kernel, b: &mut Brep, e: EdgeId) -> Result<f64> {
                 gap = g;
             }
         }
+    }
+    if gap_was > gap {
+        let fit = |g: f64| {
+            if edge_tol <= zone_tol3d(k, gap_gain(k) * g) {
+                return edge_tol.min(brep_calc_edge_zone_tol_3d(k, 0.0, g, b, Some(max_face_tol)));
+            }
+            edge_tol
+        };
+        eu1::gaplog(&format!("fit edge_tol={edge_tol:e} was={:e} now={:e} moved={}", fit(gap_was), fit(gap), fit(gap_was) != fit(gap)));
     }
     // (NaN compares false: the edge tolerance stays the fit)
     if edge_tol <= zone_tol3d(k, gap_gain(k) * gap) {
