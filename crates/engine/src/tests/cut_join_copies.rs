@@ -37,22 +37,28 @@ impl Parted {
         if self == Parted::CutAcrossLegs { u(s) } else { bar(s) }
     }
 
-    fn part_and_resize(self, s: &mut Session) {
+    /// Leave `body` in pieces, and slot the one that keeps the name.
+    fn part(self, s: &mut Session, body: &str) {
         let slab = |size: [u32; 3], corner: [i32; 3]| {
             let [length, width, height] = size;
-            json!({"length": length, "width": width, "height": height, "corner": corner, "operation": "cut", "targets": [self.body()], "name": "Part cut"})
+            json!({"length": length, "width": width, "height": height, "corner": corner, "operation": "cut", "targets": [body], "name": "Part cut"})
         };
         match self {
             Parted::Cut => _ = run(s, "solid.box", slab([1, 30, 30], [17, -10, -10])),
             Parted::CutAcrossLegs => _ = run(s, "solid.box", slab([60, 30, 1], [-10, -10, 12])),
             Parted::Join => {
                 for (name, length, corner) in [("Block", 8, [30, 10, 0]), ("Longer", 15, [15, 0, 0])] {
-                    let join = json!({"length": length, "width": 10, "height": 10, "corner": corner, "operation": "join", "targets": ["Body1"], "name": name});
+                    let join =
+                        json!({"length": length, "width": 10, "height": 10, "corner": corner, "operation": "join", "targets": [body], "name": name});
                     run(s, "solid.box", join);
                 }
             }
         }
-        slot(s, self.body());
+        slot(s, body);
+    }
+
+    fn part_and_resize(self, s: &mut Session) {
+        self.part(s, self.body());
         match self {
             Parted::Join => _ = run(s, "timeline.edit", json!({"feature": "Block", "set": {"length": 60}})),
             _ => resize(s, self.body()),
@@ -171,4 +177,39 @@ fn a_cut_pasted_alone_gives_the_name_to_the_largest_piece() {
     run(&mut s, "timeline.copy", json!({"features": ["Part cut"]}));
     run(&mut s, "timeline.paste", json!({"translate": [-15, 0, 0]}));
     assert!((named_body_volume(&mut s, "Body1") - 1400.0).abs() < 1e-6, "{:?}", shown(&s));
+}
+
+/// Break Link puts the linked design's features in place of its import. A cut or a join made here of
+/// the linked body keeps the names of its pieces, so the slot stays on its piece and the history comes in.
+#[test]
+fn break_link_keeps_the_names_of_a_cut_or_joined_linked_body() {
+    let dir = std::env::temp_dir().join(format!("solidcraft-cut-break-link-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for parted in ALL {
+        let path = dir.join(format!("{parted:?}.sc"));
+        let mut part = Session::default();
+        parted.make(&mut part);
+        run(&mut part, "body.rename", json!({"body": parted.body(), "name": "Plate"}));
+        run(&mut part, "file.save", json!({"path": path}));
+        for slotted in [false, true] {
+            let what = format!("{parted:?}, slotted: {slotted}");
+            let mut s = Session::default();
+            let linked = run(&mut s, "component.insert_design", json!({"path": path, "name": "Part"}))["component"].as_u64().unwrap();
+            parted.part(&mut s, "Plate");
+            if !slotted {
+                run(&mut s, "timeline.delete", json!({"feature": "Slot"}));
+            }
+            let named = |s: &Session| -> Vec<(String, f64)> {
+                let mut bodies: Vec<_> = s.model.state().bodies.iter().map(|b| (b.name.clone(), (b.volume().unwrap() * 1e3).round())).collect();
+                bodies.sort_by(|a, b| a.0.cmp(&b.0));
+                bodies
+            };
+            let before = named(&s);
+            let out = run(&mut s, "component.break_link", json!({"component": linked}));
+            assert_eq!(out["history"], true, "{what}: {out}");
+            assert_eq!(named(&s), before, "{what}");
+            reopens_the_same(&s, &what);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
