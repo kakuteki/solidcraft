@@ -37302,7 +37302,7 @@ fn unclosed_mesh(doc: &Document, world: &Mat, report: &solidcraft_feature_mesh_f
         text.strip_suffix(unit.as_str()).unwrap_or(&text).trim_end().to_string()
     };
     let at = |p: Vec3| {
-        let p = crate::apply_point(world, p);
+        let _ = world;
         format!("({}, {}, {})", number(p.x), number(p.y), number(p.z))
     };
     let edge = |[a, b]: [Vec3; 2]| format!("from {} to {} {unit}", at(a), at(b));

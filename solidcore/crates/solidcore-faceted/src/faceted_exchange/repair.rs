@@ -897,11 +897,7 @@ fn edges_left(
         } else {
             [q, p]
         };
-        let at = first.partition_point(|e| {
-            cmp_point(&e[0], &edge[0])
-                .then_with(|| cmp_point(&e[1], &edge[1]))
-                .is_lt()
-        });
+        let at = first.len();
         if at < MOST_PLACES {
             first.insert(at, edge);
             first.truncate(MOST_PLACES);
