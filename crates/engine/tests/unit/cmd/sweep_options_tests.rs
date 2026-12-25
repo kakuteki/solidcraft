@@ -1256,7 +1256,6 @@ fn a_wavy_spline_sweeps_parallel_along_a_line_close_to_its_plane() {
 fn diag_after_the_wavy_sweep() {
     use std::io::Write;
     let short = |r: Result<Value, String>| r.map(|v| format!("ok {v}")).unwrap_or_else(|e| format!("ERR {e}")).replace('\n', " | ").chars().take(330).collect::<String>();
-    let mut out = String::new();
     for degrees in [25.0f64, 12.0, 8.0, 5.0] {
         let a = degrees.to_radians();
         let to = [-21.382 * a.det_cos(), 21.382 * a.det_sin()];
@@ -1275,7 +1274,7 @@ fn diag_after_the_wavy_sweep() {
             let r = s.execute("surface.sweep", &json!({"sketch": "S", "curves": ["s1"], "path_sketch": "P", "path": path, "orientation": "parallel", "body_name": "W"})).map_err(|e| e.to_string());
             (s, r)
         };
-        let mut say = |what: &str, r: Result<Value, String>| out += &format!("PROBE2 {degrees} {what}: {}\n", short(r));
+        let say = |what: &str, r: Result<Value, String>| std::io::stderr().write_all(format!("PROBE2 {degrees} {what}: {}\n", short(r)).as_bytes()).unwrap();
         let (s, r) = make(false);
         say("sweep", r);
         if s.world_state().unwrap().body("W").is_none() {
@@ -1335,7 +1334,7 @@ fn diag_after_the_wavy_sweep() {
         let mut again = crate::session();
         say("open", again.execute("doc.open", &json!({"path": sc})).map(|v| v["warnings"].clone()).map_err(|e| e.to_string()));
         let settled = again.settle_recheck(true);
-        say("settled", Ok(json!([settled, measure(&again, "W").area])));
+        say("settled", Ok(json!(settled)));
+        say("after opening", again.execute("inspect.measure", &json!({})).map(|v| v["total"].clone()).map_err(|e| e.to_string()));
     }
-    std::io::stderr().write_all(out.as_bytes()).unwrap();
 }
