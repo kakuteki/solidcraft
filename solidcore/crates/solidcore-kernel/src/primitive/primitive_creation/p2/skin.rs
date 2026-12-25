@@ -628,7 +628,7 @@ fn skin_with_scratch(
 
     // stitch all the faces into a solid (not upstream: the walls and caps share their
     // curves, so two edges on one curve keep either without measuring)
-    a.stitch_faces_on_shared_curves(brep, approx_tol)
+    a.stitch_faces_on_shared_curves(brep, max2(tol, approx_tol))
 }
 
 /// The share of the B-rep's tolerance a wall's control net may stand off one line for the wall

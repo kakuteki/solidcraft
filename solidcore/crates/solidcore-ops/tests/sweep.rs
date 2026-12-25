@@ -8599,3 +8599,139 @@ fn a_narrow_bump_in_a_straight_spline_side_is_extruded() {
         assert!((got - want).abs() < 1e-7, "{h}: {got}, not {want}");
     }
 }
+
+/// A side of a probe section in its plane: from `a` to `b` straight, or the half circle about `c`.
+#[derive(Clone, Copy)]
+enum ZSide {
+    Line([f64; 2], [f64; 2]),
+    Half(f64, f64),
+}
+impl ZSide {
+    /// The point and derivative at `t` in 0..1.
+    fn at(self, t: f64) -> ([f64; 2], [f64; 2]) {
+        match self {
+            ZSide::Line(a, b) => (
+                [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])],
+                [b[0] - a[0], b[1] - a[1]],
+            ),
+            ZSide::Half(c, r) => {
+                let (s, k) = (det::sin(PI * t), det::cos(PI * t));
+                ([c + r * k, r * s], [-PI * r * s, PI * r * k])
+            }
+        }
+    }
+}
+
+/// Lofts of two sections on one line, on planes turned by an angle about it, against the volume
+/// of the ruled solid by the divergence theorem (both planes hold the origin: the caps add 0).
+#[test]
+fn zz_wide_lofts_on_one_line() {
+    rig_fixes();
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut rnd = |lo: f64, hi: f64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        lo + (hi - lo) * ((state >> 11) as f64 / (1u64 << 53) as f64)
+    };
+    // Gauss-Legendre, 5 points on 0..1
+    let g: [(f64, f64); 5] = [
+        (0.046_910_077_030_668, 0.118_463_442_528_094_5),
+        (0.230_765_344_947_158_45, 0.239_314_335_249_683_25),
+        (0.5, 0.284_444_444_444_444_45),
+        (0.769_234_655_052_841_6, 0.239_314_335_249_683_25),
+        (0.953_089_922_969_332, 0.118_463_442_528_094_5),
+    ];
+    let mut tally: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for case in 0..1200 {
+        let kind = case % 3;
+        let mut section = |rnd: &mut dyn FnMut(f64, f64) -> f64, snap: bool| -> Vec<ZSide> {
+            let q = |v: f64| if snap { (v * 2.0).round() / 2.0 } else { v };
+            let (x0, x1) = (q(rnd(-6.0, -2.0)), q(rnd(2.0, 6.0)));
+            let base = ZSide::Line([x0, 0.0], [x1, 0.0]);
+            match kind {
+                0 => {
+                    let p = [q(rnd(-3.0, 3.0)), q(rnd(2.0, 10.0))];
+                    vec![base, ZSide::Line([x1, 0.0], p), ZSide::Line(p, [x0, 0.0])]
+                }
+                1 => {
+                    let h = q(rnd(2.0, 10.0));
+                    let (l, r) = ([q(rnd(-3.0, -0.5)), h], [q(rnd(0.5, 3.0)), h]);
+                    vec![
+                        base,
+                        ZSide::Line([x1, 0.0], r),
+                        ZSide::Line(r, l),
+                        ZSide::Line(l, [x0, 0.0]),
+                    ]
+                }
+                _ => vec![base, ZSide::Half(0.5 * (x0 + x1), 0.5 * (x1 - x0))],
+            }
+        };
+        let snap = case % 2 == 0;
+        let (a, b) = (section(&mut rnd, snap), section(&mut rnd, snap));
+        let ends = |s: &[ZSide]| (s[0].at(0.0).0[0], s[0].at(1.0).0[0]);
+        let ((a0, a1), (b0, b1)) = (ends(&a), ends(&b));
+        if ((a1 - a0) - (b1 - b0)).abs() < 0.1 {
+            continue;
+        }
+        let turn = if snap { [30.0, 45.0, 60.0, 90.0, 120.0][case / 2 % 5] } else { rnd(20.0, 160.0) };
+        let (s, c) = (det::sin(turn * PI / 180.0), det::cos(turn * PI / 180.0));
+        let place = |p: [f64; 2], up: bool| if up { [p[0], p[1] * c, p[1] * s] } else { [p[0], p[1], 0.0] };
+        let curves = |sides: &[ZSide], up: bool| -> Vec<Curve> {
+            sides
+                .iter()
+                .map(|side| match *side {
+                    ZSide::Line(p, q) => line(place(p, up), place(q, up)),
+                    ZSide::Half(m, r) => Curve::Arc {
+                        center: [m, 0.0, 0.0],
+                        axis: if up { [0.0, -s, c] } else { Z },
+                        reference: [1.0, 0.0, 0.0],
+                        radius: r,
+                        start: 0.0,
+                        end: PI,
+                    },
+                })
+                .collect()
+        };
+        let mut want = 0.0;
+        for (p, q) in a.iter().zip(&b) {
+            for i in 0..16 {
+                for (gt, wt) in g {
+                    let t = (f64::from(i) + gt) / 16.0;
+                    let ((pa, da), (pb, db)) = (p.at(t), q.at(t));
+                    let (pa, da, pb, db) = (place(pa, false), place(da, false), place(pb, true), place(db, true));
+                    for (u, wu) in g {
+                        let mix = |x: [f64; 3], y: [f64; 3], k: usize| x[k] + u * (y[k] - x[k]);
+                        let (x, xt) = ([0, 1, 2].map(|k| mix(pa, pb, k)), [0, 1, 2].map(|k| mix(da, db, k)));
+                        let xu = [0, 1, 2].map(|k| pb[k] - pa[k]);
+                        let n = [
+                            xt[1] * xu[2] - xt[2] * xu[1],
+                            xt[2] * xu[0] - xt[0] * xu[2],
+                            xt[0] * xu[1] - xt[1] * xu[0],
+                        ];
+                        want += wt / 16.0 * wu * (x[0] * n[0] + x[1] * n[1] + x[2] * n[2]) / 3.0;
+                    }
+                }
+            }
+        }
+        let want = want.abs();
+        let got = loft_leaving(&[curves(&a, false), curves(&b, true)], 1, true, [LoftLeave::default(); 2], false);
+        let word = match got {
+            Ok(body) => {
+                let v = body.volume(1e-8).unwrap();
+                let valid = body.check(CheckLevel::All).unwrap().is_valid();
+                if rel(v, want) < 1e-6 && valid {
+                    "right".to_string()
+                } else {
+                    eprintln!("PROBE odd {case}: {v} vs {want} valid {valid}");
+                    format!("odd, valid {valid}, volume right {}", rel(v, want) < 1e-6)
+                }
+            }
+            Err(e) => format!("err {e}"),
+        };
+        *tally.entry(format!("kind {kind} snapped {snap}: {word}")).or_default() += 1;
+    }
+    for (what, n) in tally {
+        eprintln!("PROBE tally {n:4} {what}");
+    }
+}
