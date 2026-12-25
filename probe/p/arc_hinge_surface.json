@@ -1,0 +1,144 @@
+[
+ {
+  "command": "sketch.create",
+  "params": {
+   "name": "A",
+   "plane": {
+    "origin": [
+     0,
+     0,
+     0
+    ],
+    "x_dir": [
+     1,
+     0,
+     0
+    ],
+    "y_dir": [
+     0,
+     1,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "command": "sketch.line",
+  "params": {
+   "points": [
+    [
+     -5,
+     0
+    ],
+    [
+     5,
+     0
+    ]
+   ],
+   "infer": false
+  }
+ },
+ {
+  "command": "sketch.arc.three_point",
+  "params": {
+   "start": [
+    5,
+    0
+   ],
+   "through": [
+    0,
+    5
+   ],
+   "end": [
+    -5,
+    0
+   ]
+  }
+ },
+ {
+  "command": "sketch.finish",
+  "params": {}
+ },
+ {
+  "command": "sketch.create",
+  "params": {
+   "name": "B",
+   "plane": {
+    "origin": [
+     0,
+     0,
+     0
+    ],
+    "x_dir": [
+     1,
+     0,
+     0
+    ],
+    "y_dir": [
+     0,
+     0,
+     1
+    ]
+   }
+  }
+ },
+ {
+  "command": "sketch.line",
+  "params": {
+   "points": [
+    [
+     -5,
+     0
+    ],
+    [
+     5,
+     0
+    ]
+   ],
+   "infer": false
+  }
+ },
+ {
+  "command": "sketch.arc.three_point",
+  "params": {
+   "start": [
+    5,
+    0
+   ],
+   "through": [
+    0,
+    5
+   ],
+   "end": [
+    -5,
+    0
+   ]
+  }
+ },
+ {
+  "command": "sketch.finish",
+  "params": {}
+ },
+ {
+  "command": "surface.loft",
+  "params": {
+   "sections": [
+    {
+     "sketch": "A"
+    },
+    {
+     "sketch": "B"
+    }
+   ],
+   "body_name": "B"
+  }
+ },
+ {
+  "command": "inspect.measure",
+  "params": {
+   "bodies": [
+    "B"
+   ]
+  }
+ }
+]

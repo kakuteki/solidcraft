@@ -1,0 +1,108 @@
+[
+ {
+  "command": "sketch.create3d",
+  "params": {
+   "name": "A"
+  }
+ },
+ {
+  "command": "sketch.line3d",
+  "params": {
+   "points": [
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     10,
+     0,
+     0
+    ],
+    [
+     10,
+     1.5e-06,
+     0
+    ],
+    [
+     20,
+     5.0000015,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "command": "sketch.finish",
+  "params": {}
+ },
+ {
+  "command": "sketch.create3d",
+  "params": {
+   "name": "B"
+  }
+ },
+ {
+  "command": "sketch.line3d",
+  "params": {
+   "points": [
+    [
+     0,
+     0,
+     10
+    ],
+    [
+     10,
+     0,
+     10
+    ],
+    [
+     10,
+     1.5e-06,
+     10
+    ],
+    [
+     20,
+     5.0000015,
+     10
+    ]
+   ]
+  }
+ },
+ {
+  "command": "sketch.finish",
+  "params": {}
+ },
+ {
+  "command": "surface.loft",
+  "params": {
+   "sections": [
+    {
+     "sketch": "A",
+     "curves": [
+      "w1",
+      "w2",
+      "w3"
+     ]
+    },
+    {
+     "sketch": "B",
+     "curves": [
+      "w1",
+      "w2",
+      "w3"
+     ]
+    }
+   ],
+   "body_name": "B"
+  }
+ },
+ {
+  "command": "inspect.measure",
+  "params": {
+   "bodies": [
+    "B"
+   ]
+  }
+ }
+]

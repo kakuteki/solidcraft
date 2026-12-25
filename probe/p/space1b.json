@@ -1,0 +1,148 @@
+[
+ {
+  "command": "sketch.create3d",
+  "params": {
+   "name": "A"
+  }
+ },
+ {
+  "command": "sketch.line3d",
+  "params": {
+   "points": [
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     10,
+     0,
+     0
+    ],
+    [
+     10,
+     10,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "command": "sketch.finish",
+  "params": {}
+ },
+ {
+  "command": "sketch.create3d",
+  "params": {
+   "name": "B"
+  }
+ },
+ {
+  "command": "sketch.line3d",
+  "params": {
+   "points": [
+    [
+     10,
+     0,
+     0
+    ],
+    [
+     20,
+     0,
+     0
+    ],
+    [
+     20,
+     10,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "command": "sketch.finish",
+  "params": {}
+ },
+ {
+  "command": "sketch.create3d",
+  "params": {
+   "name": "R"
+  }
+ },
+ {
+  "command": "sketch.line3d",
+  "params": {
+   "points": [
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     10,
+     0,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "command": "sketch.line3d",
+  "params": {
+   "points": [
+    [
+     10,
+     10,
+     0
+    ],
+    [
+     20,
+     10,
+     0
+    ]
+   ]
+  }
+ },
+ {
+  "command": "sketch.finish",
+  "params": {}
+ },
+ {
+  "command": "surface.loft",
+  "params": {
+   "sections": [
+    {
+     "sketch": "A",
+     "curves": [
+      "w1",
+      "w2"
+     ]
+    },
+    {
+     "sketch": "B",
+     "curves": [
+      "w1",
+      "w2"
+     ]
+    }
+   ],
+   "body_name": "B",
+   "rails": [
+    {
+     "sketch": "R",
+     "curves": [
+      "w2"
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "command": "inspect.measure",
+  "params": {
+   "bodies": [
+    "B"
+   ]
+  }
+ }
+]

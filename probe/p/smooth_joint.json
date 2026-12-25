@@ -1,0 +1,152 @@
+[
+ {
+  "command": "sketch.create",
+  "params": {
+   "name": "A",
+   "plane": {
+    "origin": [
+     0,
+     0,
+     0
+    ],
+    "x_dir": [
+     1,
+     0,
+     0
+    ],
+    "y_dir": [
+     0,
+     1,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "command": "sketch.line",
+  "params": {
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     10,
+     0
+    ]
+   ],
+   "infer": false
+  }
+ },
+ {
+  "command": "sketch.arc.center_point",
+  "params": {
+   "center": [
+    10,
+    5
+   ],
+   "start": [
+    10,
+    0
+   ],
+   "end": [
+    15,
+    5
+   ]
+  }
+ },
+ {
+  "command": "sketch.finish",
+  "params": {}
+ },
+ {
+  "command": "sketch.create",
+  "params": {
+   "name": "B",
+   "plane": {
+    "origin": [
+     0,
+     0,
+     0
+    ],
+    "x_dir": [
+     1,
+     0,
+     0
+    ],
+    "y_dir": [
+     0,
+     1,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "command": "sketch.line",
+  "params": {
+   "points": [
+    [
+     3,
+     0
+    ],
+    [
+     13,
+     0
+    ]
+   ],
+   "infer": false
+  }
+ },
+ {
+  "command": "sketch.arc.center_point",
+  "params": {
+   "center": [
+    13,
+    5
+   ],
+   "start": [
+    13,
+    0
+   ],
+   "end": [
+    18,
+    5
+   ]
+  }
+ },
+ {
+  "command": "sketch.finish",
+  "params": {}
+ },
+ {
+  "command": "surface.loft",
+  "params": {
+   "sections": [
+    {
+     "sketch": "A",
+     "curves": [
+      "l1",
+      "a1"
+     ]
+    },
+    {
+     "sketch": "B",
+     "curves": [
+      "l1",
+      "a1"
+     ]
+    }
+   ],
+   "body_name": "B"
+  }
+ },
+ {
+  "command": "inspect.measure",
+  "params": {
+   "bodies": [
+    "B"
+   ]
+  }
+ }
+]

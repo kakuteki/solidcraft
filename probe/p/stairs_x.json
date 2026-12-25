@@ -1,0 +1,146 @@
+[
+ {
+  "command": "sketch.create",
+  "params": {
+   "name": "A",
+   "plane": {
+    "origin": [
+     0,
+     0,
+     0
+    ],
+    "x_dir": [
+     1,
+     0,
+     0
+    ],
+    "y_dir": [
+     0,
+     1,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "command": "sketch.line",
+  "params": {
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     10,
+     0
+    ],
+    [
+     10,
+     5
+    ],
+    [
+     20,
+     5
+    ],
+    [
+     20,
+     12
+    ]
+   ],
+   "infer": false
+  }
+ },
+ {
+  "command": "sketch.finish",
+  "params": {}
+ },
+ {
+  "command": "sketch.create",
+  "params": {
+   "name": "B",
+   "plane": {
+    "origin": [
+     0,
+     0,
+     0
+    ],
+    "x_dir": [
+     1,
+     0,
+     0
+    ],
+    "y_dir": [
+     0,
+     1,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "command": "sketch.line",
+  "params": {
+   "points": [
+    [
+     4,
+     0
+    ],
+    [
+     14,
+     0
+    ],
+    [
+     14,
+     5
+    ],
+    [
+     24,
+     5
+    ],
+    [
+     24,
+     12
+    ]
+   ],
+   "infer": false
+  }
+ },
+ {
+  "command": "sketch.finish",
+  "params": {}
+ },
+ {
+  "command": "surface.loft",
+  "params": {
+   "sections": [
+    {
+     "sketch": "A",
+     "curves": [
+      "l1",
+      "l2",
+      "l3",
+      "l4"
+     ]
+    },
+    {
+     "sketch": "B",
+     "curves": [
+      "l1",
+      "l2",
+      "l3",
+      "l4"
+     ]
+    }
+   ],
+   "body_name": "B"
+  }
+ },
+ {
+  "command": "inspect.measure",
+  "params": {
+   "bodies": [
+    "B"
+   ]
+  }
+ }
+]
