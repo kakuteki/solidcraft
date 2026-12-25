@@ -667,3 +667,247 @@ fn a_line_on_a_spline_wall_leaves_the_other_arm_whole() {
     let got = held_areas(&b, &[0], vec![line]).unwrap_or_default();
     assert_areas(&got, vec![40.0 * length(0.0, t), 40.0 * length(t, 1.0)], "the C");
 }
+/// Throwaway for #40531: random walls and curves, split by the rule of #40158 (0) and two others.
+#[test]
+fn try_40531_random_walls() {
+    let mut seed = 40531u64;
+    let mut rnd = |lo: f64, hi: f64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        lo + (hi - lo) * ((seed >> 11) as f64 / (1u64 << 53) as f64)
+    };
+    let mut tally: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut spent = [0.0f64; 2];
+    for (kind, count) in [
+        ("issue", 1),
+        ("second", 1),
+        ("gentle", 40),
+        ("cone", 300),
+        ("near45", 100),
+        ("steep", 60),
+        ("part", 120),
+        ("cylinder", 100),
+        ("round", 60),
+        ("sphere", 100),
+        ("tip", 60),
+        ("pole", 40),
+        ("ball", 20),
+    ] {
+        for i in 0..count {
+            let h = if kind == "issue" {
+                24.847152421900212
+            } else if kind == "second" {
+                20.65
+            } else if kind == "gentle" {
+                rnd(30.0, 45.0)
+            } else {
+                rnd(8.0, 45.0)
+            };
+            let (mut a, mut b) = (rnd(5.0, 45.0), rnd(5.0, 45.0));
+            match kind {
+                "issue" => (a, b) = (32.72221740952939, 16.420977911238943),
+                "second" => (a, b) = (35.45, 41.2),
+                "gentle" => b = a + (h * 0.05f64).min(0.3 * a) * rnd(-1.0, 1.0),
+                "near45" => b = a + h * rnd(0.85, 1.18),
+                "steep" => b = a + h * rnd(1.2, 3.0),
+                "cylinder" => b = a,
+                "tip" => b = 0.0,
+                _ => {}
+            }
+            let turn = if kind == "part" { rnd(1.1 * PI, 1.95 * PI) } else { TAU };
+            let at = rnd(0.1, 0.9) * turn;
+            let sphere = matches!(kind, "sphere" | "pole" | "ball");
+            let rad = a;
+            let (mut t0, mut t1) = (rnd(-1.2, -0.1), rnd(0.1, 1.2));
+            if matches!(kind, "pole" | "ball") {
+                t1 = FRAC_PI_2;
+            }
+            if kind == "ball" {
+                t0 = -FRAC_PI_2;
+            }
+            let profile = if sphere {
+                Seg2::Arc { center: Vec2::ZERO, radius: rad, start: t0, sweep: t1 - t0 }
+            } else {
+                Seg2::Line { a: Vec2::new(a, 0.0), b: Vec2::new(b, h) }
+            };
+            let up = Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
+            let Ok(body) = revolve_sheet(&up, &[vec![profile]], Vec2::ZERO, Vec2::Y, 0.0, turn) else {
+                *tally.entry(format!("{kind}: not built")).or_default() += 1;
+                continue;
+            };
+            // The way the sheet turns, read off its own shape.
+            let on = |s: f64, g: f64| {
+                let (r, z) = if sphere { (rad * g.det_cos(), rad * g.det_sin()) } else { (a + (b - a) * g, h * g) };
+                Vec3::new(r * (s * at).det_cos(), r * (s * at).det_sin(), z)
+            };
+            let mid = if sphere { 0.5 * (t0 + t1) } else { 0.5 };
+            // Just past the seam on the side a part turn covers.
+            let r = if sphere { rad * mid.det_cos() } else { 0.5 * (a + b) };
+            let z = if sphere { rad * mid.det_sin() } else { 0.5 * h };
+            let near = |t: f64| body.face_within(Vec3::new(r * t.det_cos(), r * t.det_sin(), z), 1e-6).ok().flatten().is_some();
+            assert!(near(0.05) || near(-0.05), "{kind} {i}: the wall is not where the test thinks");
+            let s = if near(0.05) { 1.0 } else { -1.0 };
+            let (g0, g1) = if sphere { (t0, t1) } else { (rnd(0.05, 0.4), rnd(0.6, 0.95)) };
+            let wire = if sphere {
+                // A meridian from rim to rim.
+                let axis = Vec3::new((s * at).det_sin(), -(s * at).det_cos(), 0.0);
+                PathSeg::Arc { a: on(s, g0), center: Vec3::ZERO, axis, angle: g1 - g0 }
+            } else if kind == "round" {
+                let p = on(s, g0);
+                PathSeg::Arc { a: p, center: Vec3::new(0.0, 0.0, p.z), axis: Vec3::Z, angle: rnd(0.3, 1.5) }
+            } else {
+                PathSeg::Line { a: on(s, g0), b: on(s, g1) }
+            };
+            for g in [g0, 0.5 * (g0 + g1), g1] {
+                assert!(body.face_within(on(s, g), 1e-6).unwrap().is_some(), "{kind} {i}: the line is not on the wall");
+            }
+            let area: f64 = areas(&body).iter().sum();
+            let share = at / turn;
+            let mut want = [area * share, area * (1.0 - share)];
+            want.sort_by(f64::total_cmp);
+            let wire_end = wire.along(1.0).map(|(p, _)| p);
+            let through = match curves3d_tool(&body, &[0], vec![vec![wire]], None) {
+                Ok(t) => t,
+                Err(e) => {
+                    *tally.entry(format!("{kind}: no tool: {e}")).or_default() += 1;
+                    continue;
+                }
+            };
+            if kind != "round" {
+                let end = wire_end.unwrap();
+                assert!((end - on(s, g1)).len() < 1e-6, "{kind} {i}: the curve does not end on the wall");
+            }
+            let mut got: Vec<(String, Vec<f64>)> = Vec::new();
+            for rule in 0..2u8 {
+                crate::splitface::RULE.with(|r| r.set(Some(rule)));
+                let start = std::time::Instant::now();
+                let held = open_curves3d_on_faces(&body, &[0], &through);
+                spent[usize::from(rule)] += start.elapsed().as_secs_f64();
+                let (how, made) = match held {
+                    Ok(Some(t)) => match split_faces(&body, &[0], &t) {
+                        Ok(b) => ("held", Ok(b)),
+                        Err(_) => ("fell back", split_faces(&body, &[0], &through)),
+                    },
+                    Ok(None) => ("whole", split_faces(&body, &[0], &through)),
+                    Err(_) => ("error", split_faces(&body, &[0], &through)),
+                };
+                let why = made.as_ref().err().map(|e| format!(" ({e})")).unwrap_or_default();
+                // The same sides, told #40158's way and at the edges.
+                if let (1, "held", Ok(b), Ok(Some(tool))) = (rule, how, &made, &open_curves3d_on_faces(&body, &[0], &through)) {
+                    let all: Vec<usize> = (0..b.face_count()).collect();
+                    let sides = |r| {
+                        crate::splitface::RULE.with(|x| x.set(Some(r)));
+                        split_piece_sides(b, &all, tool).unwrap().sides
+                    };
+                    let (was, now) = (sides(0), sides(1));
+                    *tally.entry(format!("SIDES {kind} same {}", was == now)).or_default() += 1;
+                    if was != now {
+                        println!("CHANGED sides {kind} {i}: {was:?} {now:?}");
+                    }
+                }
+                let a = made.map(|b| areas(&b)).unwrap_or_default();
+                let right = a.len() == 2 && rel(a[0], want[0]) < 1e-6 && rel(a[1], want[1]) < 1e-6;
+                got.push((format!("{how} {}{why} {}", a.len(), if right { "right" } else { "-" }), a));
+            }
+            crate::splitface::RULE.with(|r| r.set(None));
+            // The probe stands only where rule 0 does as #40158 did in the app.
+            match kind {
+                "issue" | "second" => assert!(got[0].0.starts_with("whole 3"), "{kind}: {got:?}"),
+                "gentle" | "cylinder" => assert!(got[0].0 == "held 2 right", "{kind} {i} a {a} b {b} h {h}: {got:?} want {want:?}"),
+                _ => {}
+            }
+            let key = format!("{kind}: 0 {} | 1 {}", got[0].0, got[1].0);
+            // Where rule 0 was right, the others must give the same areas.
+            for k in 1..2 {
+                let same = got[k].1.len() == got[0].1.len() && got[k].1.iter().zip(&got[0].1).all(|(x, y)| rel(*x, *y) < 1e-6);
+                if got[0].0.contains("right") && !same {
+                    println!("CHANGED {kind} {i} rule {k}: {:?} {:?}", got[0], got[k]);
+                }
+            }
+            if kind != "round" && (!got[1].0.contains("right")) {
+                let half = ((a - b).abs() / h).det_atan2(1.0).to_degrees();
+                let round = |a: &[f64]| a.iter().map(|x| (x * 1e3).round() / 1e3).collect::<Vec<f64>>();
+                println!(
+                    "LEFT {kind} {i}: a {a:.3} b {b:.3} h {h:.3} half angle {half:.2} areas {:?} want {want:?} at {:.1} turn {:.1} t {t0:.2} {t1:.2} {key}",
+                    round(&got[1].1),
+                    at.to_degrees(),
+                    turn.to_degrees()
+                );
+            }
+            *tally.entry(key).or_default() += 1;
+        }
+    }
+    println!("SPENT {spent:?}");
+    for (k, n) in &tally {
+        println!("TALLY {n:4} {k}");
+    }
+}
+
+/// Throwaway: several lines in one split of a random cone or cylinder, some opposite each other,
+/// against the closed form; and a line beside an arc that ends inside, against #40158.
+#[test]
+fn try_40531_several() {
+    let mut seed = 77u64;
+    let mut rnd = |lo: f64, hi: f64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        lo + (hi - lo) * ((seed >> 11) as f64 / (1u64 << 53) as f64)
+    };
+    let mut tally: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for i in 0..200 {
+        let a = rnd(5.0, 45.0);
+        let b = if i % 4 == 0 { a } else { rnd(5.0, 45.0) };
+        let shape = [a, b, rnd(8.0, 45.0)];
+        let body = cone_wall(shape, 360.0);
+        let whole = areas(&body)[0];
+        let n = 2 + i % 5;
+        let mut at: Vec<f64> = (0..n).map(|_| rnd(5.0, 355.0)).collect();
+        if i % 2 == 0 {
+            at[1] = if at[0] < 175.0 {
+                at[0] + 180.0
+            } else if at[0] > 185.0 {
+                at[0] - 180.0
+            } else {
+                20.0
+            };
+        }
+        let wires: Vec<Vec<PathSeg>> = at.iter().map(|d| vec![PathSeg::Line { a: on_cone(shape, *d, 0.2), b: on_cone(shape, *d, 0.7) }]).collect();
+        let mut ends = at.clone();
+        ends.extend([0.0, 360.0]);
+        ends.sort_by(f64::total_cmp);
+        if ends.windows(2).any(|w| w[1] - w[0] < 1.0) {
+            continue;
+        }
+        let mut want: Vec<f64> = ends.windows(2).map(|w| whole * (w[1] - w[0]) / 360.0).collect();
+        want.sort_by(f64::total_cmp);
+        let got = held_areas(&body, &[0], wires).unwrap_or_default();
+        let right = got.len() == want.len() && got.iter().zip(&want).all(|(g, w)| rel(*g, *w) < 1e-6);
+        *tally.entry(format!("several lines, opposite {}: right {right}", i % 2 == 0)).or_default() += 1;
+        if !right {
+            println!("CHANGED several {i} {shape:?} {at:?}: {got:?} want {want:?}");
+        }
+    }
+    for i in 0..40 {
+        let b = wall(rnd(200.0, 350.0));
+        let (d, start) = (rnd(5.0, 60.0), rnd(70.0, 120.0));
+        let z = rnd(5.0, 35.0);
+        let wires = vec![
+            vec![PathSeg::Line { a: on_wall(d, 10.0), b: on_wall(d, 30.0) }],
+            vec![PathSeg::Arc { a: on_wall(start, z), center: Vec3::new(0.0, 0.0, z), axis: Vec3::Z, angle: rnd(0.2, 1.0) }],
+        ];
+        let through = curves3d_tool(&b, &[0], wires, None).unwrap();
+        let by = |rule: Option<u8>| {
+            crate::splitface::RULE.with(|r| r.set(rule));
+            let held = open_curves3d_on_faces(&b, &[0], &through).unwrap();
+            crate::splitface::RULE.with(|r| r.set(None));
+            areas(&split_faces(&b, &[0], held.as_ref().unwrap_or(&through)).unwrap())
+        };
+        let (was, now) = (by(Some(0)), by(None));
+        let same = was.len() == now.len() && was.iter().zip(&now).all(|(a, b)| rel(*a, *b) < 1e-6);
+        *tally.entry(format!("line and arc: as #40158 {same}")).or_default() += 1;
+        if !same {
+            println!("CHANGED line and arc {i}: {was:?} {now:?}");
+        }
+    }
+    for (k, n) in &tally {
+        println!("TALLY {n:4} {k}");
+    }
+}
