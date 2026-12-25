@@ -2685,6 +2685,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// keeps the kernel's [`FailureCode`].
 #[must_use]
 pub fn status(e: SolidError) -> Error {
+    eprintln!("KERNEL {e:#?}\n{}", std::backtrace::Backtrace::force_capture());
     let (kind, operation, class) = (e.kind(), e.operation(), e.class());
     crate::session::noted_as(kind.code(), operation, class, typed(e))
 }
