@@ -91,6 +91,14 @@ impl Stamp {
         })
     }
 
+    /// Whether `c`, the cloud as the view is handed it, sits where it was measured: an Align Scan
+    /// preview hands the view the cloud at its new placement, which the design does not have yet.
+    fn places(&self, c: &PointCloud) -> bool {
+        self.origin == [c.origin.x, c.origin.y, c.origin.z].map(f64::to_bits)
+            && self.transform == std::array::from_fn(|i| c.transform[i / 4][i % 4].to_bits())
+            && self.units == c.units
+    }
+
     /// Whether `now` measures the same thing.
     fn same(&self, now: &Stamp) -> bool {
         let same_body = || self.state.body(&self.body).zip(now.state.body(&now.body)).is_some_and(|(a, b)| a.body.same_shape(&b.body));
@@ -252,12 +260,12 @@ fn current<'a>(app: &SolveApp, card: &'a DeviationCard) -> Option<&'a Shown> {
 }
 
 /// The cloud as the view draws it: coloured by its distances while the card shows a current
-/// result for it and it is where it was measured, otherwise as it is.
+/// result for it, otherwise as it is.
 pub(crate) fn drawn<'a>(app: &SolveApp, c: &'a PointCloud) -> std::borrow::Cow<'a, PointCloud> {
     let Some(card) = app.tree.deviation_card.as_ref().filter(|card| card.cloud == c.id) else {
         return std::borrow::Cow::Borrowed(c);
     };
-    let Some(shown) = current(app, card).filter(|_| !moved(app, c.id)) else {
+    let Some(shown) = current(app, card).filter(|shown| shown.stamp.places(c)) else {
         return std::borrow::Cow::Borrowed(c);
     };
     let mut copy = c.clone();
@@ -419,15 +427,13 @@ pub(crate) fn card(app: &mut SolveApp, ctx: &egui::Context) {
 /// Whether the card shows a current result, which [`probe`] draws at the pointer: pointer motion
 /// over the view then needs a frame, though what the view lights up stays the same.
 pub(crate) fn probing(app: &SolveApp) -> bool {
-    app.tree.deviation_card.as_ref().is_some_and(|card| current(app, card).is_some() && !moved(app, card.cloud))
+    app.tree.deviation_card.as_ref().is_some_and(|card| current(app, card).is_some() && !previewed(app, card.cloud))
 }
 
-/// Whether an open window (Align Scan or Move/Copy) shows the cloud away from its placement in the
-/// design: its points are drawn where the measure did not take them, so neither the colours nor
-/// the probe answer for them.
-fn moved(app: &SolveApp, cloud: ObjectId) -> bool {
-    let c = app.session.doc.point_clouds.iter().find(|c| c.id == cloud);
-    c.is_some_and(|c| crate::point_clouds::shown(app, c).transform != c.transform)
+/// Whether an Align Scan preview is moving the cloud: its points are drawn where the measure did
+/// not take them, so neither the colours nor the probe answer for them.
+fn previewed(app: &SolveApp, cloud: ObjectId) -> bool {
+    crate::dialogs_scan_align::preview_cloud_transform(app, cloud).is_some()
 }
 
 /// The point under the pointer, while the card shows a current result for a shown cloud: a ring
@@ -435,7 +441,7 @@ fn moved(app: &SolveApp, cloud: ObjectId) -> bool {
 pub(crate) fn probe(app: &SolveApp, painter: &Painter, proj: &Proj) {
     let Some(card) = app.tree.deviation_card.as_ref() else { return };
     let Some(shown) = current(app, card) else { return };
-    if moved(app, card.cloud) {
+    if previewed(app, card.cloud) {
         return;
     }
     let Some(c) = solidcraft_engine::view::shown_point_clouds(&app.session).find(|c| c.id == card.cloud) else {
