@@ -290,7 +290,7 @@ fn general_fill(
     // A crown creases the fill a little where its edges break. Only a crease Stitch would refuse is
     // taken out, so every patch that stitches stays as it was made before.
     // Where that can't be done, the creased patch is what there is, as before.
-    if crown != 0.0
+    if crown.is_nan()
         && creased(&made)?
         && let Ok(smooth) = solidcraft_geom::fill_iso::iso_fill(&edges, &mut across, &IsoSpec { crease_free: true, ..spec })
     {

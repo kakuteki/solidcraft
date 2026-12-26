@@ -2498,7 +2498,7 @@ fn crowned(mut quilt: Quilt, stations: &[Station], spec: &IsoSpec, size: f64) ->
     if moved.is_empty() {
         return Err(SplineError::Unsupported("a crown on a fill with no room inside its held rows".into()));
     }
-    if spec.crease_free {
+    if spec.crease_free && crown.is_nan() {
         crease_free(&quilt, &mut moved, spec.angle_tol)?;
     }
     let mut values = quilt.values();
