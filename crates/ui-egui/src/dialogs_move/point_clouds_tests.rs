@@ -276,6 +276,70 @@ fn object_goes_between_faces_point_clouds_and_bodies() {
     assert!(is_identity(&cloud_placement(&h, cloud)), "nothing moved");
 }
 
+/// A cloud clicked in the view turns about the clicked point, as a body does (#34360).
+#[test]
+fn the_triad_starts_at_the_clicked_point_of_a_cloud() {
+    let (mut h, cloud) = box_and_cloud("clicked");
+    h.app.run("solid.move", json!({"bodies": ["Body1"], "translate": [0, 40, 0]})).unwrap();
+    h.app.cam.target = Vec3::new(50.0, 30.0, 0.0);
+    h.app.cam.yaw = 0.0;
+    h.app.cam.pitch = std::f64::consts::FRAC_PI_2;
+    h.app.cam.distance = 300.0;
+    h.app.start("solid.move");
+    h.frames(2);
+    choose_object(&mut h, "Point Clouds");
+    h.step(&json!({"click": {"world": [10, 0, 0]}})).unwrap();
+    h.frames(2);
+    assert!(matches!(picks(&h)[..], [Sel::PointCloudPoint { index: 1, .. }]), "{:?}", picks(&h));
+    let clicked = Vec3::new(10.0, 0.0, 0.0);
+    near(triad(&h.app, h.app.dialog.as_ref().unwrap()).expect("a triad").center, clicked);
+
+    let Some(Kind::Move { rz, .. }) = h.app.dialog.as_mut().map(|d| &mut d.kind) else { panic!("not Move/Copy") };
+    *rz = "90 deg".into();
+    near(shown_cloud_point(&h, cloud, 1), clicked);
+    near(shown_cloud_point(&h, cloud, 0), Vec3::new(10.0, -10.0, 0.0));
+    press_ok(&mut h);
+    assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    let c = h.app.session.doc.point_clouds.iter().find(|c| c.id == cloud).unwrap();
+    near(c.world_point(1).unwrap(), clicked);
+    near(c.world_point(0).unwrap(), Vec3::new(10.0, -10.0, 0.0));
+}
+
+/// The clicked point goes once its cloud is taken out, and the next click sets it anew. A cloud
+/// picked from the Browser has no clicked point: it turns about its middle.
+#[test]
+fn a_clouds_clicked_point_goes_with_it_and_the_browser_gives_none() {
+    let (mut h, cloud) = box_and_cloud("clicks");
+    h.app.start("solid.move");
+    let mut d = h.app.dialog.take().unwrap();
+    switch_object(&h.app, &mut d, OBJECT_CLOUDS);
+    h.app.dialog = Some(d);
+    h.frames(2);
+    // A click on the cloud's point `index`, as the viewport feeds it to the open dialog.
+    let click = |h: &mut crate::scenario::Harness, index: usize| {
+        let point = Vec3::new(10.0 * index as f64, 0.0, 0.0);
+        let hit = crate::viewport::Hit::PointCloudPoint { cloud, cloud_name: "two".into(), index, point };
+        let proj = crate::viewport::projection(&h.app, h.app.viewport.rect.unwrap());
+        let at = snapped_point(&h.app, &hit, &proj, proj.to_screen(point).unwrap());
+        let before = before_model_pick(&h.app);
+        crate::viewport::dialog_pick(&mut h.app, &hit, Sel::PointCloudPoint { cloud, index, point });
+        after_model_pick(&mut h.app, at, before);
+        h.frames(2);
+    };
+    click(&mut h, 1);
+    near(pivot_of(&h.app).expect("the clicked point"), Vec3::new(10.0, 0.0, 0.0));
+    click(&mut h, 0);
+    assert!(picks(&h).is_empty(), "the cloud's other point takes it out");
+    assert_eq!(pivot_of(&h.app), None);
+    click(&mut h, 0);
+    near(pivot_of(&h.app).expect("the next clicked point"), Vec3::ZERO);
+
+    open_on_cloud(&mut h.app, cloud);
+    h.frames(2);
+    assert_eq!(pivot_of(&h.app), None);
+    near(triad(&h.app, h.app.dialog.as_ref().unwrap()).expect("a triad").center, Vec3::new(5.0, 0.0, 0.0));
+}
+
 /// The view reaches as far as the moved cloud is drawn, so a cloud moved far is not cut off; its
 /// points are not built again for the move, which the GPU makes once.
 #[test]
