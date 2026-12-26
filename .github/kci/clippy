@@ -1,0 +1,1 @@
+cargo clippy --profile ci -p solidcraft-engine -p solidcraft-ui-egui -p solidcraft-doc --all-targets -- -D warnings

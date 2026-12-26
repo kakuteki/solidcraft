@@ -1,0 +1,3 @@
+cargo fmt -p solidcraft-engine -p solidcraft-ui-egui -p solidcraft-doc --check
+cargo xtask lists
+cargo xtask i18n --check

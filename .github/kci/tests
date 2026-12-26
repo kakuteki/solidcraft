@@ -1,0 +1,3 @@
+cargo test --profile ci --config profile.ci.package.solidcraft-ui-egui.opt-level=0 --config profile.ci.package.solidcraft-ui-egui.debug=false -p solidcraft-engine --lib -- point_cloud schema hostile
+cargo test --profile ci --config profile.ci.package.solidcraft-ui-egui.opt-level=0 --config profile.ci.package.solidcraft-ui-egui.debug=false -p solidcraft-doc --lib -- point_cloud
+cargo test --profile ci --config profile.ci.package.solidcraft-ui-egui.opt-level=0 --config profile.ci.package.solidcraft-ui-egui.debug=false -p solidcraft-ui-egui --lib -- point_cloud quiet context_menu
