@@ -1,6 +1,7 @@
 //! #40814: a join leaves pieces that touch only along an edge as bodies of their own, `Body1` and
 //! `Body1 (1)`. Renaming one of them renames that body alone, whatever later features do to either:
-//! every other body keeps its name, shape and place, and every feature still builds.
+//! every other body keeps its name, shape and place, and every feature still builds. #40993: nor does a
+//! block's name change when the join of another one is suppressed, deleted or brought back.
 
 use std::collections::BTreeMap;
 
@@ -281,20 +282,28 @@ fn a_piece_renamed_and_moved_in_0_72_0_is_renamed_again() {
     }
 }
 
-/// With nothing on the block or set for it, it is numbered after the bar's new name, as before #40814.
-/// The blocks of other joins keep their numbers when one gives up its own.
+/// With nothing on a block or set for it, it keeps its name too when another body is renamed, as the
+/// second body of a cut does.
 #[test]
-fn a_piece_nothing_names_follows_the_body_it_is_numbered_after() {
-    let mut s = Session::default();
-    bar_and_block(&mut s);
-    block(&mut s, "Body1", "Block2", [-8, -10, 0]);
-    let first = shown(&s);
-    run(&mut s, "body.rename", json!({"body": "Body1", "name": "Rail"}));
-    let followed = [("Body1", "Rail"), ("Body1 (1)", "Rail (1)"), ("Body1 (2)", "Rail (2)")];
-    holds(&s, &followed.iter().fold(first.clone(), |bodies, (old, new)| with_name(bodies, old, new)), "the bar");
-    run(&mut s, "edit.undo", json!({}));
-    holds(&s, &first, "undone");
-    rename(&mut s, "Body1 (1)", "Stopper", "a block");
+fn a_piece_nothing_names_keeps_its_name_through_a_rename_of_another_body() {
+    for cut in [false, true] {
+        let mut s = Session::default();
+        bar(&mut s);
+        for (join_at, x, name) in [([20, 10, 0], 12, "Block"), ([-8, -10, 0], 5, "Block2")] {
+            if cut {
+                let slot =
+                    json!({"length": 1, "width": 30, "height": 30, "corner": [x, -10, -10], "operation": "cut", "targets": ["Body1"], "name": name});
+                run(&mut s, "solid.box", slot);
+            } else {
+                block(&mut s, "Body1", name, join_at);
+            }
+        }
+        let names: Vec<String> = shown(&s).into_keys().collect();
+        assert_eq!(names, ["Body1", "Body1 (1)", "Body1 (2)"], "cut: {cut}");
+        for (old, new) in [("Body1", "Rail"), ("Body1 (1)", "Stopper"), ("Rail", "Bed")] {
+            rename(&mut s, old, new, &format!("cut: {cut}"));
+        }
+    }
 }
 
 /// Whatever is set for the block alone keeps the block's name when the bar is renamed, and stays on it.
@@ -333,4 +342,115 @@ fn what_is_set_for_a_piece_stays_on_it_when_the_other_is_renamed() {
             }
         }
     }
+}
+
+/// The bar and three blocks, `Body1 (1)` to `Body1 (3)`.
+fn bar_and_three_blocks(s: &mut Session) {
+    bar_and_block(s);
+    block(s, "Body1", "Block2", [-8, -10, 0]);
+    block(s, "Body1", "Block3", [20, -10, 0]);
+}
+
+fn suppress(s: &mut Session, features: &[&str], suppressed: bool) {
+    run(s, "timeline.suppress", json!({"features": features, "suppressed": suppressed}));
+}
+
+fn without(mut bodies: Bodies, body: &str) -> Bodies {
+    assert!(bodies.remove(body).is_some(), "no {body} in {bodies:?}");
+    bodies
+}
+
+/// #40993: a Move lifted the next block when the join of an earlier one was suppressed or deleted.
+#[test]
+fn a_later_feature_stays_on_its_piece_when_an_earlier_join_goes() {
+    for (gone, its_block, lifted) in [("Block", "Body1 (1)", "Body1 (2)"), ("Block", "Body1 (1)", "Body1 (3)"), ("Block2", "Body1 (2)", "Body1 (3)")]
+    {
+        let what = format!("{gone} out, {lifted} lifted");
+        let mut s = Session::default();
+        bar_and_three_blocks(&mut s);
+        run(&mut s, "solid.move", json!({"bodies": [lifted], "translate": [0, 0, 50], "name": "Lift"}));
+        run(&mut s, "material.assign", json!({"bodies": [lifted], "material": "Steel"}));
+        let all = shown(&s);
+        assert!((all[lifted].1[2] - 55.0).abs() < 1e-6, "{what}: {all:?}");
+        let rest = without(all.clone(), its_block);
+        suppress(&mut s, &[gone], true);
+        holds(&s, &rest, &format!("{what}, suppressed"));
+        suppress(&mut s, &[gone], false);
+        holds(&s, &all, &format!("{what}, brought back"));
+        run(&mut s, "timeline.delete", json!({"feature": gone}));
+        holds(&s, &rest, &format!("{what}, deleted"));
+        assert_eq!(s.doc.materials.get(lifted).map(String::as_str), Some("Steel"), "{what}");
+        run(&mut s, "edit.undo", json!({}));
+        holds(&s, &all, &format!("{what}, undone"));
+        run(&mut s, "edit.redo", json!({}));
+        holds(&s, &rest, &format!("{what}, redone"));
+    }
+}
+
+/// SolidCraft 0.72.0 saved the bar and three blocks, the second one lifted, without the names of the
+/// blocks: once as they are, and once with the first join suppressed, where the names had moved down by
+/// one. Opening stores the names and changes nothing else.
+#[test]
+fn designs_saved_by_0_72_0_without_the_names_of_the_pieces_store_them() {
+    let fixture = |name: &str| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures").join(name);
+    let block = |x: f64, y: f64, z: f64| (800.0, [x, y, z]);
+    let all: Bodies = [
+        ("Body1", (2000.0, [10.0, 5.0, 5.0])),
+        ("Body1 (1)", block(24.0, 15.0, 5.0)),
+        ("Body1 (2)", block(-4.0, -5.0, 55.0)),
+        ("Body1 (3)", block(24.0, -5.0, 5.0)),
+    ]
+    .into_iter()
+    .map(|(name, body)| (name.to_string(), body))
+    .collect();
+    let rest = without(all.clone(), "Body1 (1)");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved-again.sc");
+
+    let mut s = Session::default();
+    run(&mut s, "doc.open", json!({"path": fixture("three-joins-then-moved-0.72.0.sc")}));
+    s.settle_recheck(true);
+    holds(&s, &all, "opened");
+    assert!(!s.document_differs(), "opening is no change");
+    run(&mut s, "file.save_as", json!({"path": path}));
+    let mut again = Session::default();
+    run(&mut again, "doc.open", json!({"path": path}));
+    again.settle_recheck(true);
+    for (s, what) in [(&mut s, "opened"), (&mut again, "saved again")] {
+        let stored: Vec<&[String]> = s.doc.features.iter().map(|f| f.split_names.as_slice()).filter(|names| !names.is_empty()).collect();
+        assert_eq!(stored, [["Body1 (1)"], ["Body1 (2)"], ["Body1 (3)"]], "{what}");
+        run(s, "timeline.delete", json!({"feature": "Block"}));
+        holds(s, &rest, &format!("{what}, first join deleted"));
+    }
+
+    // With the first join out, the lift is on the third block. It is on the second again when that join
+    // is back, and stays there from then on.
+    let mut s = Session::default();
+    run(&mut s, "doc.open", json!({"path": fixture("three-joins-first-suppressed-0.72.0.sc")}));
+    s.settle_recheck(true);
+    let names: Vec<String> = shown(&s).into_keys().collect();
+    assert_eq!(names, ["Body1", "Body1 (1)", "Body1 (2)"], "as 0.72.0 showed them");
+    suppress(&mut s, &["Block"], false);
+    holds(&s, &all, "first join back");
+    suppress(&mut s, &["Block"], true);
+    holds(&s, &rest, "first join out again");
+}
+
+/// A name given to a block stays stored for it while another body has that name, and the block takes it
+/// again when it is free.
+#[test]
+fn a_name_given_to_a_piece_is_never_replaced() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [60, 0, 0], "body_name": "Other", "name": "Small"}));
+    bar_and_block(&mut s);
+    run(&mut s, "body.rename", json!({"body": "Body1 (1)", "name": "Lug"}));
+    let named = without(shown(&s), "Other");
+    suppress(&mut s, &["Block"], true);
+    run(&mut s, "body.rename", json!({"body": "Other", "name": "Lug"}));
+    suppress(&mut s, &["Block"], false);
+    let names: Vec<String> = shown(&s).into_keys().collect();
+    assert_eq!(names, ["Body1", "Body1 (1)", "Lug"]);
+    assert_eq!(s.doc.features[2].split_names, ["Lug"]);
+    run(&mut s, "timeline.delete", json!({"feature": "Small"}));
+    holds(&s, &named, "the other body deleted");
 }
