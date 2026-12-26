@@ -2858,7 +2858,7 @@ fn open(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// A design whose left-out features took this long to evaluate is shown while they are evaluated again.
-const SHOWN_MEANWHILE_MS: f64 = 1000.0;
+const SHOWN_MEANWHILE_MS: f64 = f64::INFINITY;
 
 /// Give the window that asked for it ([`Session::open_stale`]) the view-only design to show while the
 /// design at `path` is evaluated: once for each open.
