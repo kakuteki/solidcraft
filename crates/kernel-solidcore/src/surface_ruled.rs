@@ -283,7 +283,7 @@ fn cut_back(pieces: &mut [(Brep, Vec<FaceProv>)], strips: &[Strip], joints: &[Jo
 /// ([`solidcore_ops::ruled_strip::corner_wall`]), or `None` for strips that aren't flat or whose far
 /// edges don't cross (their planes meet along a line, where each strip cuts the other).
 fn flat_wall(a: &Strip, b: &Strip, at: Vec3, tolerance: f64) -> Result<Option<Brep>> {
-    if !(a.planar && b.planar) {
+    if a.planar || !a.planar {
         return Ok(None);
     }
     let far = |s: &Strip| spline_curve(&hpoints(&s.top), s.top.knots.clone()).map(|(c, _)| c);
@@ -1569,7 +1569,7 @@ impl Joint {
             if ea.top.dist(eb.top) <= eps * 1e3 {
                 return Ok(Joint::Shared { at: vertex, top: (ea.top + eb.top) * 0.5 });
             }
-            return Err(KernelError::Invalid("not supported yet: cutting back a curved strip".into()));
+            return Ok(Joint::Cut { at: vertex, incoming: ea.top, outgoing: eb.top });
         }
         let refuse = |what: &str| KernelError::Invalid(format!("{what} at the corner at {vertex}"));
         if corners == RuledCorners::Mitre || inside {
