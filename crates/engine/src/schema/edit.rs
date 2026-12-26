@@ -9,7 +9,6 @@ use serde_json::{Map, Value, json};
 use solidcraft_doc::ids::ObjectId;
 
 use super::check::{located, whole};
-use super::parameters::WarnedFeature;
 use super::types::{not_blank_pattern, present};
 use crate::PickMode;
 
@@ -622,11 +621,6 @@ pub struct TimelineDeleteResult {
     /// Later features that worked before and fail now. Absent when there are none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failing: Option<Vec<FailingFeature>>,
-    /// The features whose warning the delete gave, changed or ended, such as a joined wall left
-    /// floating. The entries that are a text are about the design: a body kept as it was saved, or the
-    /// pieces of a body to check. Absent when there is nothing to say.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<ReplyWarning>,
     /// Joints and mates that solved before and cannot now (the face, edge or origin they hold went),
     /// with why, as `joint.solve` lists them in `errors`. They stay in the design. Absent when there
     /// are none.
@@ -853,25 +847,9 @@ pub struct TimelineSuppressResult {
     /// Features that worked before the change and now fail. Absent when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failing: Vec<FailingFeature>,
-    /// The features whose warning the change gave, changed or ended, such as a joined wall left
-    /// floating. The entries that are a text are about the design: a body kept as it was saved, or the
-    /// pieces of a body to check. Absent when there is nothing to say.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<ReplyWarning>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
-}
-
-/// An entry of a reply's `warnings`.
-#[derive(Debug, Serialize, JsonSchema)]
-#[serde(untagged)]
-pub enum ReplyWarning {
-    /// A feature whose warning is another one now, or ended. One that is not built now
-    /// (suppressed, or after the history marker) is not listed.
-    Feature(WarnedFeature),
-    /// A text about the design.
-    Text(String),
 }
 
 /// What a suppress changed.
@@ -1777,11 +1755,6 @@ pub struct TimelineMoved {
     /// otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broken: Option<Vec<BrokenFeature>>,
-    /// The features whose warning the move gave, changed or ended, such as a joined wall left
-    /// floating. The entries that are a text are about the design: a body kept as it was saved, or the
-    /// pieces of a body to check. Absent when there is nothing to say.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<ReplyWarning>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
@@ -1860,11 +1833,6 @@ pub struct TimelineReordered {
     /// otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broken: Option<Vec<BrokenFeature>>,
-    /// The features whose warning the move gave, changed or ended, such as a joined wall left
-    /// floating. The entries that are a text are about the design: a body kept as it was saved, or the
-    /// pieces of a body to check. Absent when there is nothing to say.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<ReplyWarning>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
@@ -1921,11 +1889,6 @@ pub struct TimelineReorderedMany {
     /// otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broken: Option<Vec<BrokenFeature>>,
-    /// The features whose warning the move gave, changed or ended, such as a joined wall left
-    /// floating. The entries that are a text are about the design: a body kept as it was saved, or the
-    /// pieces of a body to check. Absent when there is nothing to say.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<ReplyWarning>,
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
