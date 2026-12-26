@@ -1551,17 +1551,14 @@ fn snap_candidates(app: &SolveApp, hit: &crate::viewport::Hit) -> Vec<(u8, Vec3)
 }
 
 /// Where a click at `pos` puts the pivot: the snap point within reach on screen, a corner before
-/// an edge's middle before a centre, else the model point under the pointer. A scan's point is
-/// taken as it is, like a vertex.
+/// an edge's middle before a centre, else the model point under the pointer.
 pub(crate) fn snapped_point(app: &SolveApp, hit: &crate::viewport::Hit, proj: &crate::viewport::Proj, pos: egui::Pos2) -> Option<Vec3> {
     use crate::viewport::Hit;
     let under = match hit {
-        Hit::Face { point, .. } | Hit::Edge { point, .. } | Hit::Vertex { point, .. } | Hit::PointCloudPoint { point, .. } if point.is_finite() => {
-            *point
-        }
+        Hit::Face { point, .. } | Hit::Edge { point, .. } | Hit::Vertex { point, .. } if point.is_finite() => *point,
         _ => return None,
     };
-    if matches!(hit, Hit::Vertex { .. } | Hit::PointCloudPoint { .. }) {
+    if matches!(hit, Hit::Vertex { .. }) {
         return Some(under);
     }
     let near = snap_candidates(app, hit)
