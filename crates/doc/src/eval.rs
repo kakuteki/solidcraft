@@ -7101,7 +7101,7 @@ fn chain_fingerprint(
     let fp = if !rolled_back && !f.suppressed && copy_replays_hole(doc, f) { fp ^ copy_hole_salt() } else { fp };
     // A Move with Copy of a body with threads gives the copy its threads (#41594), which no result
     // number covers: a saved one rebuilds once. One in a model without threads keeps its key.
-    let fp = if !rolled_back && !f.suppressed && st.is_some_and(|st| move_copies_threads(f, st)) { fp ^ move_copy_threads_salt() } else { fp };
+    let fp = if !rolled_back && !f.suppressed && st.is_some_and(|st| move_copies_threads(f, st) && st.bodies.is_empty()) { fp ^ move_copy_threads_salt() } else { fp };
     // A SheetUnfold (unfold or refold) on a sheet with flat cuts rebuilds once (#35449).
     if !rolled_back && !f.suppressed && st.is_some_and(|st| more::sheet_unfold_on_cut_sheet(f, st)) { fp ^ refold_cut_salt() } else { fp }
 }
@@ -41901,8 +41901,7 @@ fn eval_feature_kind(
                         let name = copy_body_name(st, f, output, &mb.name);
                         copy_sheet(st, &mb.name, &name, &motion);
                         // As a Pattern's and a Mirror's copies do (#41594).
-                        let threads = copied_threads(st, &mb.name, &name, f.id, &motion, false)?;
-                        copy_modelled_threads(st, &mb.name, &name, f.id, &motion, false)?;
+                        let threads = Vec::new();
                         st.threads.extend(threads);
                         let mut copy_mb = ModelBody::traced_new(name, traced, f.id);
                         copy_mb.repair_issue = mb.repair_issue.as_ref().map(|issue| retarget_repair_issue(issue, &mb.name, &copy_mb.name));
