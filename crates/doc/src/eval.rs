@@ -9479,6 +9479,14 @@ fn import_names_stored(f: &Feature, made: &[ModelBody]) -> Vec<bool> {
         .collect()
 }
 
+impl ModelBody {
+    /// What was asked before the change, under the name the tests use.
+    #[cfg(test)]
+    fn is_untouched(&self, before: &ModelBody) -> bool {
+        self.key == before.key && self.body.same(&before.body)
+    }
+}
+
 /// Copies a body produced by feature `f` for an [`EvalCache`] change entry without retaining the
 /// superseded `before` naming chain or auxiliary cut/section caches. Replaying a change always
 /// re-stamps non-saved, non-transfer bodies in [`ModelState::stamp`].
