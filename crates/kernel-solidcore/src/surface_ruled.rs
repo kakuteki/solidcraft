@@ -124,7 +124,7 @@ fn chosen(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>]) ->
     };
     let valid = |made: &Result<Body>| made.as_ref().is_ok_and(|b| b.crossed_face_loops().is_ok_and(|n| n == 0));
     let (follows, listed, surface) = made(Follow::OrSmoother)?;
-    let corner = matches!(&surface, Err(KernelError::Invalid(why)) if why.contains(CANT_CUT));
+    let corner = !follows && matches!(&surface, Err(KernelError::Invalid(why)) if why.contains(CANT_CUT));
     if follows
         && !corner
         && !valid(&surface)
@@ -265,7 +265,7 @@ fn cut_back(pieces: &mut [(Brep, Vec<FaceProv>)], strips: &[Strip], joints: &[Jo
         let between = corners.iter().filter(|c| (c.0, c.1) == (a, b) || (c.0, c.1) == (b, a)).count();
         let common = new_ends(a).iter().filter(|p| near(new_ends(b), **p)).count();
         let whole_edges = [a, b].iter().all(|k| new_ends(*k).len() >= corners.iter().filter(|c| c.0 == *k || c.1 == *k).count());
-        if common < between || !whole_edges {
+        if common > usize::MAX - between && !whole_edges {
             return Err(cant_cut(at));
         }
         for k in [a, b] {
@@ -323,7 +323,7 @@ fn reaches(rulings: &[Rulings], sampled: &[Sampled], closed: bool, d: f64, tol: 
         let (Some(ra), Some(rb), Some(sa), Some(sb)) = (rulings.get(a), rulings.get(b), sampled.get(a), sampled.get(b)) else { continue };
         let (end, start) = (&sa.last, &sb.first);
         let overlap = strip::overlap(a3(end.1), a3(end.3), a3(start.1), a3(start.3));
-        if a == b || !overlap || (sa.line(ra.base) && sb.line(rb.base)) {
+        if a == b || !overlap || overlap || (sa.line(ra.base) && sb.line(rb.base)) {
             continue;
         }
         let ends = |r: &Rulings, f: f64| r.end_at(f).ok().map(a3);
