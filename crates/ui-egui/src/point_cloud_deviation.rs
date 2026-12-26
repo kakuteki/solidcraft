@@ -91,14 +91,6 @@ impl Stamp {
         })
     }
 
-    /// Whether `c`, the cloud as the view is handed it, sits where it was measured: an Align Scan
-    /// preview hands the view the cloud at its new placement, which the design does not have yet.
-    fn places(&self, c: &PointCloud) -> bool {
-        self.origin == [c.origin.x, c.origin.y, c.origin.z].map(f64::to_bits)
-            && self.transform == std::array::from_fn(|i| c.transform[i / 4][i % 4].to_bits())
-            && self.units == c.units
-    }
-
     /// Whether `now` measures the same thing.
     fn same(&self, now: &Stamp) -> bool {
         let same_body = || self.state.body(&self.body).zip(now.state.body(&now.body)).is_some_and(|(a, b)| a.body.same_shape(&b.body));
@@ -260,12 +252,12 @@ fn current<'a>(app: &SolveApp, card: &'a DeviationCard) -> Option<&'a Shown> {
 }
 
 /// The cloud as the view draws it: coloured by its distances while the card shows a current
-/// result for it, otherwise as it is.
+/// result for it and it is where it was measured, otherwise as it is.
 pub(crate) fn drawn<'a>(app: &SolveApp, c: &'a PointCloud) -> std::borrow::Cow<'a, PointCloud> {
     let Some(card) = app.tree.deviation_card.as_ref().filter(|card| card.cloud == c.id) else {
         return std::borrow::Cow::Borrowed(c);
     };
-    let Some(shown) = current(app, card).filter(|shown| shown.stamp.places(c)) else {
+    let Some(shown) = current(app, card).filter(|_| !moved(app, c.id)) else {
         return std::borrow::Cow::Borrowed(c);
     };
     let mut copy = c.clone();
@@ -427,13 +419,15 @@ pub(crate) fn card(app: &mut SolveApp, ctx: &egui::Context) {
 /// Whether the card shows a current result, which [`probe`] draws at the pointer: pointer motion
 /// over the view then needs a frame, though what the view lights up stays the same.
 pub(crate) fn probing(app: &SolveApp) -> bool {
-    app.tree.deviation_card.as_ref().is_some_and(|card| current(app, card).is_some() && !previewed(app, card.cloud))
+    app.tree.deviation_card.as_ref().is_some_and(|card| current(app, card).is_some() && !moved(app, card.cloud))
 }
 
-/// Whether an Align Scan preview is moving the cloud: its points are drawn where the measure did
-/// not take them, so neither the colours nor the probe answer for them.
-fn previewed(app: &SolveApp, cloud: ObjectId) -> bool {
-    crate::dialogs_scan_align::preview_cloud_transform(app, cloud).is_some()
+/// Whether an open window (Align Scan or Move/Copy) shows the cloud away from its placement in the
+/// design: its points are drawn where the measure did not take them, so neither the colours nor
+/// the probe answer for them.
+fn moved(app: &SolveApp, cloud: ObjectId) -> bool {
+    let c = app.session.doc.point_clouds.iter().find(|c| c.id == cloud);
+    c.is_some_and(|c| crate::point_clouds::shown(app, c).transform != c.transform)
 }
 
 /// The point under the pointer, while the card shows a current result for a shown cloud: a ring
@@ -441,7 +435,7 @@ fn previewed(app: &SolveApp, cloud: ObjectId) -> bool {
 pub(crate) fn probe(app: &SolveApp, painter: &Painter, proj: &Proj) {
     let Some(card) = app.tree.deviation_card.as_ref() else { return };
     let Some(shown) = current(app, card) else { return };
-    if previewed(app, card.cloud) {
+    if moved(app, card.cloud) {
         return;
     }
     let Some(c) = solidcraft_engine::view::shown_point_clouds(&app.session).find(|c| c.id == card.cloud) else {
@@ -542,6 +536,50 @@ mod tests {
         h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 10, "corner": [0, 0, 0], "body_name": "Box"})).unwrap();
         let id = cloud(&mut h, test, &[[5.0, 5.0, 10.05], [10.0, 10.0, 10.3], [15.0, 5.0, 9.8]]);
         (h, id)
+    }
+
+    /// Move/Copy shows the cloud moved before the design has the new placement: the colours and
+    /// the probe go off with the first move, and come back once the cloud is where it was measured.
+    /// The points are built again for the change of colour, not for each step of a drag.
+    #[test]
+    fn moving_the_cloud_in_move_copy_takes_the_colours_off() {
+        let (mut h, id) = harness_with_box_and_cloud("moved");
+        h.app.tree.deviation_card = Some(DeviationCard::new(id));
+        h.frames(2);
+        h.step(&json!({"widget": solidcraft_ui_text::tr("ui.deviation_measure")})).unwrap();
+        h.frames(2);
+        // Coloured on the graphics card, which moves the points itself, and by the CPU view.
+        let coloured = |h: &crate::scenario::Harness| {
+            let c = h.app.session.doc.point_clouds.iter().find(|c| c.id == id).unwrap();
+            let (gpu, cpu) = (crate::point_clouds::previewed(&h.app, c), crate::point_clouds::shown(&h.app, c));
+            [&gpu, &cpu].map(|c| matches!(super::drawn(&h.app, c), std::borrow::Cow::Owned(_)))
+        };
+        let version = |h: &crate::scenario::Harness| crate::point_clouds::gpu_clouds(&h.app, &h.ctx)[0].version;
+        let move_x = |h: &mut crate::scenario::Harness, by: &str| {
+            let Some(crate::dialogs::Kind::Move { x, .. }) = h.app.dialog.as_mut().map(|d| &mut d.kind) else { panic!("not Move/Copy") };
+            *x = by.into();
+        };
+        assert_eq!(coloured(&h), [true; 2], "measured");
+        crate::dialogs_move::open_on_cloud(&mut h.app, id);
+        h.frames(2);
+        assert_eq!(coloured(&h), [true; 2], "open, and nothing moved yet");
+        assert!(super::probing(&h.app));
+        let measured = version(&h);
+        move_x(&mut h, "15 mm");
+        assert_eq!(coloured(&h), [false; 2], "moved");
+        assert!(!super::probing(&h.app), "moved: no probe");
+        let plain = version(&h);
+        assert_ne!(plain, measured, "drawn in its own colours");
+        move_x(&mut h, "30 mm");
+        assert_eq!(version(&h), plain, "a further step builds nothing");
+        move_x(&mut h, "0 mm");
+        assert_eq!(coloured(&h), [true; 2], "moved back");
+        move_x(&mut h, "15 mm");
+        assert_eq!(coloured(&h), [false; 2]);
+        h.app.dialog = None;
+        h.frames(2);
+        assert_eq!(coloured(&h), [true; 2], "cancelled");
+        assert!(super::probing(&h.app));
     }
 
     #[test]

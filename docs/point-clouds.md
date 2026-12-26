@@ -181,6 +181,8 @@ body and a tolerance:
 - A result is current only for what it measured. Once the cloud's points, placement or units, the
   body, or the tolerance change (a cloud read again under the same id included), the colours come
   off and the card says the result is out of date.
+- While Align Scan or Move/Copy shows the cloud away from where it was measured, the colours and
+  the distance at the pointer are off. They come back when the window is cancelled.
 
 What the numbers do and do not say:
 
