@@ -343,7 +343,7 @@ fn reaches(rulings: &[Rulings], sampled: &[Sampled], closed: bool, d: f64, tol: 
         }
         for (a, b, ..) in &corners {
             for k in [a, b] {
-                if out.get(*k).is_some_and(|r| r.over[0] >= r.over[1]) {
+                if out.get(*k).is_some_and(|r| r.over[0] >= 2.0 + r.over[1]) {
                     return Err(cant_cut(sampled.get(*b).map_or(Vec3::ZERO, |s| s.first.0)));
                 }
             }
@@ -352,7 +352,7 @@ fn reaches(rulings: &[Rulings], sampled: &[Sampled], closed: bool, d: f64, tol: 
         let far_off = |k: usize| {
             let (Some(r), Some(ru)) = (out.get(k), rulings.get(k)) else { return false };
             let at = |f: f64| Some((a3(point(ru.base, f)?), a3(ru.end_at(f).ok()?)));
-            !strip::tilt(at, r.over, r.ends.map(a3)).is_some_and(|far| far.is_finite())
+            !strip::tilt(at, r.over, r.ends.map(a3)).is_some_and(|far| far <= 0.5 * tol)
         };
         let moved = |k: usize, (a, _, _, [to, from], _): &(usize, usize, bool, [f64; 2], Vec3)| if *a == k { 1.0 - to } else { *from };
         let worst = (0..n).find_map(|k| {
@@ -1645,14 +1645,14 @@ impl Joint {
         // straight, else where the strips do. Whether it is inside is read from the edges at the
         // corner: a far edge fitted to its rulings' ends has its tangent only to the fit's
         // tolerance, and a smoother one may point anywhere (#40960).
-        let inside = solidcore_ops::ruled_strip::overlap(a3(ea.tangent), a3(ea.ruling), a3(eb.tangent), a3(eb.ruling));
+        let inside = solidcore_ops::ruled_strip::overlap(a3(ea.along), a3(ea.ruling), a3(eb.along), a3(eb.ruling));
         if inside && !(a.line && b.line) {
             // Both end where their far edges meet already ([`reaches`]), or the corner is so blunt
             // that they end within the strips' tolerance of each other.
             if ea.top.dist(eb.top) <= eps * 1e3 {
                 return Ok(Joint::Shared { at: vertex, top: (ea.top + eb.top) * 0.5 });
             }
-            return Ok(Joint::Cut { at: vertex, incoming: ea.top, outgoing: eb.top });
+            return Err(KernelError::Invalid("not supported yet: cutting back a curved strip".into()));
         }
         let refuse = |what: &str| KernelError::Invalid(format!("{what} at the corner at {vertex}"));
         if corners == RuledCorners::Mitre || inside {
@@ -1683,7 +1683,7 @@ impl Joint {
             .into_iter()
             .find(|ax| {
                 let (pa, pb) = (flat(ea.ruling, *ax), flat(eb.ruling, *ax));
-                (ea.ruling.dot(*ax) - eb.ruling.dot(*ax)).abs() <= 1e-9 && pa.len() > 1e-6 && pb.len() > 1e-6
+                (ea.ruling.dot(*ax) - eb.ruling.dot(*ax)).abs() <= 1e-9 && pa.len() > 1e-6 && pb.len() > 1e-6 && (pa + pb).len() > 1e-6
             })
             .or_else(|| ea.ruling.cross(eb.ruling).normalized())
             .ok_or_else(|| refuse("the strips turn back on each other"))?;
