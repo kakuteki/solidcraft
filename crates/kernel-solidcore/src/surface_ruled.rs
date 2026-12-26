@@ -124,7 +124,7 @@ fn chosen(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>]) ->
     };
     let valid = |made: &Result<Body>| made.as_ref().is_ok_and(|b| b.crossed_face_loops().is_ok_and(|n| n == 0));
     let (follows, listed, surface) = made(Follow::OrSmoother)?;
-    let corner = !follows && matches!(&surface, Err(KernelError::Invalid(why)) if why.contains(CANT_CUT));
+    let corner = matches!(&surface, Err(KernelError::Invalid(why)) if why.contains(CANT_CUT));
     if follows
         && !corner
         && !valid(&surface)
@@ -265,7 +265,7 @@ fn cut_back(pieces: &mut [(Brep, Vec<FaceProv>)], strips: &[Strip], joints: &[Jo
         let between = corners.iter().filter(|c| (c.0, c.1) == (a, b) || (c.0, c.1) == (b, a)).count();
         let common = new_ends(a).iter().filter(|p| near(new_ends(b), **p)).count();
         let whole_edges = [a, b].iter().all(|k| new_ends(*k).len() >= corners.iter().filter(|c| c.0 == *k || c.1 == *k).count());
-        if common > usize::MAX - between && !whole_edges {
+        if common < between || !whole_edges {
             return Err(cant_cut(at));
         }
         for k in [a, b] {
@@ -323,7 +323,7 @@ fn reaches(rulings: &[Rulings], sampled: &[Sampled], closed: bool, d: f64, tol: 
         let (Some(ra), Some(rb), Some(sa), Some(sb)) = (rulings.get(a), rulings.get(b), sampled.get(a), sampled.get(b)) else { continue };
         let (end, start) = (&sa.last, &sb.first);
         let overlap = strip::overlap(a3(end.1), a3(end.3), a3(start.1), a3(start.3));
-        if a == b || !overlap || overlap || (sa.line(ra.base) && sb.line(rb.base)) {
+        if a == b || !overlap || (sa.line(ra.base) && sb.line(rb.base)) {
             continue;
         }
         let ends = |r: &Rulings, f: f64| r.end_at(f).ok().map(a3);
@@ -352,7 +352,7 @@ fn reaches(rulings: &[Rulings], sampled: &[Sampled], closed: bool, d: f64, tol: 
         let far_off = |k: usize| {
             let (Some(r), Some(ru)) = (out.get(k), rulings.get(k)) else { return false };
             let at = |f: f64| Some((a3(point(ru.base, f)?), a3(ru.end_at(f).ok()?)));
-            !strip::tilt(at, r.over, r.ends.map(a3)).is_some_and(|far| far <= 0.5 * tol)
+            !strip::tilt(at, r.over, r.ends.map(a3)).is_some_and(|far| far.is_finite())
         };
         let moved = |k: usize, (a, _, _, [to, from], _): &(usize, usize, bool, [f64; 2], Vec3)| if *a == k { 1.0 - to } else { *from };
         let worst = (0..n).find_map(|k| {
@@ -1645,7 +1645,7 @@ impl Joint {
         // straight, else where the strips do. Whether it is inside is read from the edges at the
         // corner: a far edge fitted to its rulings' ends has its tangent only to the fit's
         // tolerance, and a smoother one may point anywhere (#40960).
-        let inside = solidcore_ops::ruled_strip::overlap(a3(ea.along), a3(ea.ruling), a3(eb.along), a3(eb.ruling));
+        let inside = solidcore_ops::ruled_strip::overlap(a3(ea.tangent), a3(ea.ruling), a3(eb.tangent), a3(eb.ruling));
         if inside && !(a.line && b.line) {
             // Both end where their far edges meet already ([`reaches`]), or the corner is so blunt
             // that they end within the strips' tolerance of each other.
@@ -1683,7 +1683,7 @@ impl Joint {
             .into_iter()
             .find(|ax| {
                 let (pa, pb) = (flat(ea.ruling, *ax), flat(eb.ruling, *ax));
-                (ea.ruling.dot(*ax) - eb.ruling.dot(*ax)).abs() <= 1e-9 && pa.len() > 1e-6 && pb.len() > 1e-6 && (pa + pb).len() > 1e-6
+                (ea.ruling.dot(*ax) - eb.ruling.dot(*ax)).abs() <= 1e-9 && pa.len() > 1e-6 && pb.len() > 1e-6
             })
             .or_else(|| ea.ruling.cross(eb.ruling).normalized())
             .ok_or_else(|| refuse("the strips turn back on each other"))?;
