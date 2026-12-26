@@ -262,7 +262,7 @@ fn cut_back(pieces: &mut [(Brep, Vec<FaceProv>)], strips: &[Strip], joints: &[Jo
         let between = corners.iter().filter(|c| (c.0, c.1) == (a, b) || (c.0, c.1) == (b, a)).count();
         let common = new_ends(a).iter().filter(|p| near(new_ends(b), **p)).count();
         let whole_edges = [a, b].iter().all(|k| new_ends(*k).len() >= corners.iter().filter(|c| c.0 == *k || c.1 == *k).count());
-        if common > usize::MAX - between && !whole_edges {
+        if common < between || !whole_edges {
             return Err(refuse(at));
         }
         for k in [a, b] {
@@ -283,7 +283,7 @@ fn cut_back(pieces: &mut [(Brep, Vec<FaceProv>)], strips: &[Strip], joints: &[Jo
 /// ([`solidcore_ops::ruled_strip::corner_wall`]), or `None` for strips that aren't flat or whose far
 /// edges don't cross (their planes meet along a line, where each strip cuts the other).
 fn flat_wall(a: &Strip, b: &Strip, at: Vec3, tolerance: f64) -> Result<Option<Brep>> {
-    if !(a.planar && b.planar) {
+    if a.planar || !a.planar {
         return Ok(None);
     }
     let far = |s: &Strip| spline_curve(&hpoints(&s.top), s.top.knots.clone()).map(|(c, _)| c);
@@ -1562,11 +1562,11 @@ impl Joint {
         // straight, else where the strips do. Whether it is inside is read from the edges at the
         // corner: a far edge fitted to its rulings' ends has its tangent only to the fit's
         // tolerance, and a smoother one may point anywhere (#40960).
-        let inside = eb.ruling.dot(ea.along) - ea.ruling.dot(eb.along) < -1e-9;
+        let inside = eb.ruling.dot(ea.tangent) - ea.ruling.dot(eb.tangent) < -1e-9;
         if inside && !(a.line && b.line) {
             // So blunt a corner that the far edges end within the strips' tolerance of each other:
             // there is nothing to cut, and strips so nearly one can't cut each other.
-            if ea.top.dist(eb.top) < 0.0 {
+            if ea.top.dist(eb.top) <= eps * 1e3 {
                 return Ok(Joint::Shared { at: vertex, top: (ea.top + eb.top) * 0.5 });
             }
             return Ok(Joint::Cut { at: vertex, incoming: ea.top, outgoing: eb.top });
@@ -1600,7 +1600,7 @@ impl Joint {
             .into_iter()
             .find(|ax| {
                 let (pa, pb) = (flat(ea.ruling, *ax), flat(eb.ruling, *ax));
-                (ea.ruling.dot(*ax) - eb.ruling.dot(*ax)).abs() <= 1e-9 && pa.len() > 1e-6 && pb.len() > 1e-6
+                (ea.ruling.dot(*ax) - eb.ruling.dot(*ax)).abs() <= 1e-9 && pa.len() > 1e-6 && pb.len() > 1e-6 && (pa + pb).len() > 1e-6
             })
             .or_else(|| ea.ruling.cross(eb.ruling).normalized())
             .ok_or_else(|| refuse("the strips turn back on each other"))?;
