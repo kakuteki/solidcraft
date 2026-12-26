@@ -123,7 +123,7 @@ fn chosen(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>]) ->
     };
     let valid = |made: &Result<Body>| made.as_ref().is_ok_and(|b| b.crossed_face_loops().is_ok_and(|n| n == 0));
     let (follows, listed, surface) = made(Follow::OrSmoother)?;
-    let corner = matches!(&surface, Err(KernelError::Invalid(why)) if why.contains(CANT_CUT));
+    let corner = !follows && matches!(&surface, Err(KernelError::Invalid(why)) if why.contains(CANT_CUT));
     if follows
         && !corner
         && !valid(&surface)
@@ -1566,7 +1566,7 @@ impl Joint {
         if inside && !(a.line && b.line) {
             // So blunt a corner that the far edges end within the strips' tolerance of each other:
             // there is nothing to cut, and strips so nearly one can't cut each other.
-            if ea.top.dist(eb.top) < 0.0 {
+            if ea.top.dist(eb.top) <= eps * 1e3 {
                 return Ok(Joint::Shared { at: vertex, top: (ea.top + eb.top) * 0.5 });
             }
             return Ok(Joint::Cut { at: vertex, incoming: ea.top, outgoing: eb.top });
