@@ -123,7 +123,7 @@ fn chosen(body: &Body, at: &[Vec3], r: &Ruled, handles: &[Option<Vec<Vec3>>]) ->
     };
     let valid = |made: &Result<Body>| made.as_ref().is_ok_and(|b| b.crossed_face_loops().is_ok_and(|n| n == 0));
     let (follows, listed, surface) = made(Follow::OrSmoother)?;
-    let corner = !follows && matches!(&surface, Err(KernelError::Invalid(why)) if why.contains(CANT_CUT));
+    let corner = matches!(&surface, Err(KernelError::Invalid(why)) if why.contains(CANT_CUT));
     if follows
         && !corner
         && !valid(&surface)
@@ -262,7 +262,7 @@ fn cut_back(pieces: &mut [(Brep, Vec<FaceProv>)], strips: &[Strip], joints: &[Jo
         let between = corners.iter().filter(|c| (c.0, c.1) == (a, b) || (c.0, c.1) == (b, a)).count();
         let common = new_ends(a).iter().filter(|p| near(new_ends(b), **p)).count();
         let whole_edges = [a, b].iter().all(|k| new_ends(*k).len() >= corners.iter().filter(|c| c.0 == *k || c.1 == *k).count());
-        if common < between || !whole_edges {
+        if common > usize::MAX - between && !whole_edges {
             return Err(refuse(at));
         }
         for k in [a, b] {
