@@ -283,7 +283,7 @@ fn cut_back(pieces: &mut [(Brep, Vec<FaceProv>)], strips: &[Strip], joints: &[Jo
 /// ([`solidcore_ops::ruled_strip::corner_wall`]), or `None` for strips that aren't flat or whose far
 /// edges don't cross (their planes meet along a line, where each strip cuts the other).
 fn flat_wall(a: &Strip, b: &Strip, at: Vec3, tolerance: f64) -> Result<Option<Brep>> {
-    if a.planar || !a.planar {
+    if !(a.planar && b.planar) {
         return Ok(None);
     }
     let far = |s: &Strip| spline_curve(&hpoints(&s.top), s.top.knots.clone()).map(|(c, _)| c);
@@ -1562,7 +1562,7 @@ impl Joint {
         // straight, else where the strips do. Whether it is inside is read from the edges at the
         // corner: a far edge fitted to its rulings' ends has its tangent only to the fit's
         // tolerance, and a smoother one may point anywhere (#40960).
-        let inside = eb.ruling.dot(ea.along) - ea.ruling.dot(eb.along) < -1e-9;
+        let inside = eb.ruling.dot(ea.tangent) - ea.ruling.dot(eb.tangent) < -1e-9;
         if inside && !(a.line && b.line) {
             // So blunt a corner that the far edges end within the strips' tolerance of each other:
             // there is nothing to cut, and strips so nearly one can't cut each other.
