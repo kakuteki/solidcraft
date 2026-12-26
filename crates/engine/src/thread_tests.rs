@@ -12,6 +12,7 @@ use solidcraft_derive::json;
 use solidcraft_kernel::api::record::brep::Surface;
 
 use crate::Session;
+use crate::tests::run_as_saved;
 
 fn run(s: &mut Session, id: &str, p: Value) -> Value {
     match s.execute(id, &p) {
@@ -5359,8 +5360,9 @@ fn a_new_thread_on_a_world_axis_rod_starts_where_an_older_one_does_or_turns_with
     }
 }
 
-/// #310: a plain `solid.move` (no copy) that lists the same body more than once applies that
+/// #310: a saved plain Move (no copy) that lists the same body more than once applies that
 /// one rigid motion once per listing, to the body and to each of that body's thread records.
+/// The command refuses such a list now (#41338).
 /// The record ends where the body ends. Hand, feature id, designation, class, start and end
 /// stay. A body left out of the move does not move.
 #[test]
@@ -5447,7 +5449,7 @@ fn a_plain_move_that_names_a_body_more_than_once_carries_its_thread_record() {
         {
             let (mut s, shaft_feature, peg_feature, shaft_start, shaft_end, peg_start, peg_end) = prepare();
             expect(&mut s, "before the move", &shaft_feature, &peg_feature, shaft_start, shaft_end, peg_start, peg_end, at_origin.0, at_origin.1);
-            let moved = run(&mut s, "solid.move", json!({"bodies":["Shaft","Shaft"],"translate":[30,0,0]}));
+            let moved = run_as_saved(&mut s, "solid.move", json!({"bodies":["Shaft","Shaft"],"translate":[30,0,0]}));
             assert_eq!(
                 moved["created_bodies"],
                 json!([]),
@@ -5489,7 +5491,7 @@ fn a_plain_move_that_names_a_body_more_than_once_carries_its_thread_record() {
                 at_origin.0,
                 at_origin.1,
             );
-            let moved = run(&mut s, "solid.move", json!({"bodies":["Shaft","Shaft","Shaft"],"translate":[30,0,0]}));
+            let moved = run_as_saved(&mut s, "solid.move", json!({"bodies":["Shaft","Shaft","Shaft"],"translate":[30,0,0]}));
             assert_eq!(
                 moved["created_bodies"],
                 json!([]),
@@ -5525,7 +5527,7 @@ fn a_plain_move_that_names_a_body_more_than_once_carries_its_thread_record() {
                 at_origin.0,
                 at_origin.1,
             );
-            let moved = run(&mut s, "solid.move", json!({"bodies":["Shaft","Shaft"],"axis":[1,0,0],"angle":"90 deg","origin":[0,0,0]}));
+            let moved = run_as_saved(&mut s, "solid.move", json!({"bodies":["Shaft","Shaft"],"axis":[1,0,0],"angle":"90 deg","origin":[0,0,0]}));
             assert_eq!(moved["created_bodies"], json!([]), "modeled {modeled}, after two 90 deg turns: a plain move must not create a copy: {moved}");
             let step = "after two 90 deg turns about +X";
             // (0, 0, 4) -> (0, -4, 0) -> (0, 0, -4). One turn would still contain (0, -4, 0).
@@ -6554,7 +6556,9 @@ fn scale_threads_multiple_threads_duplicate_body_and_component_occurrence() {
     run(&mut s, "solid.thread", json!({"face": [85, 15, 4], "designation": "M10"}));
     assert_eq!(s.model.state().threads.len(), 3);
 
-    let scaled = run(&mut s, "solid.scale", json!({"bodies": ["Plate", "Pin", "Plate"], "factor": 1.5}));
+    // As a design saved before the command refused a body listed twice has it (#41338): what the
+    // feature says is compared with the reply for each body listed once.
+    let scaled = run_as_saved(&mut s, "solid.scale", json!({"bodies": ["Plate", "Pin", "Plate"], "factor": 1.5}));
     let id = scaled["feature"].as_u64().unwrap();
     let w = assert_scale_warning(&scaled, &s, id, &["Plate", "M6", "M8", "Pin", "M10"]);
     assert_eq!(w.matches("Plate").count(), 1, "duplicate body in `bodies` must not duplicate warning: `{w}`");

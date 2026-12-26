@@ -1221,6 +1221,25 @@ fn run(s: &mut Session, id: &str, p: Value) -> Value {
     }
 }
 
+/// Runs `id` (Move or Scale) with `p`, and leaves its feature with `bodies` just as `p` lists them,
+/// as a design saved before the commands refused a body listed twice has it (#41338). The reply is
+/// the command's, for the same bodies listed once each.
+pub(crate) fn run_as_saved(s: &mut Session, id: &str, p: Value) -> Value {
+    let listed: Vec<String> = p["bodies"].as_array().unwrap().iter().map(|b| b.as_str().unwrap().to_string()).collect();
+    let mut once = p;
+    let mut seen = std::collections::BTreeSet::new();
+    once["bodies"].as_array_mut().unwrap().retain(|b| seen.insert(b.to_string()));
+    assert!(seen.len() < listed.len(), "no body is listed twice: use the command itself");
+    let made = run(s, id, once);
+    let kind = &mut s.doc_mut().feature_mut(made["feature"].as_u64().unwrap()).unwrap().kind;
+    let (solidcraft_doc::FeatureKind::Move { bodies, .. } | solidcraft_doc::FeatureKind::Scale { bodies, .. }) = kind else {
+        panic!("{id} made neither a Move nor a Scale: {made}")
+    };
+    *bodies = listed.into_iter().map(solidcraft_doc::BodyName).collect();
+    s.refresh();
+    made
+}
+
 fn volume(s: &mut Session) -> f64 {
     let m = run(s, "inspect.measure", json!({}));
     m["total"]["volume_mm3"].as_f64().unwrap()

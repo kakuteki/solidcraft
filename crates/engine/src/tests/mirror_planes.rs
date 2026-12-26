@@ -5,7 +5,7 @@
 use solidcraft_derive::json;
 use solidcraft_kernel::PointClass;
 
-use super::run;
+use super::{run, run_as_saved};
 use crate::*;
 
 fn min_x(s: &Session, body: &str) -> f64 {
@@ -849,13 +849,14 @@ fn a_feature_mirrored_after_a_move_and_a_rename_is_mirrored_where_the_feature_is
 
 /// #32379 review: a Move that lists the body twice moves it twice, and its copies follow both.
 /// Listed twice with -25, the plate moves by -50 (hole at x = -30) and the mirrored copy is at
-/// x = +30. Before, the copy was carried once, by -25, and landed at x = +5.
+/// x = +30. Before, the copy was carried once, by -25, and landed at x = +5. Only a design saved
+/// before the command refused such a list has one (#41338).
 #[test]
 fn a_feature_mirrored_after_a_move_that_lists_the_body_twice_follows_both_motions() {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 100, "width": 40, "height": 10}));
     run(&mut s, "solid.hole", json!({"position": [20, 20, 10], "direction": [0, 0, -1], "diameter": 6.6, "depth": 10}));
-    run(&mut s, "solid.move", json!({"bodies": ["Body1", "Body1"], "translate": [-25, 0, 0]}));
+    run_as_saved(&mut s, "solid.move", json!({"bodies": ["Body1", "Body1"], "translate": [-25, 0, 0]}));
     run(&mut s, "solid.mirror", json!({"features": ["Hole1"], "plane": "YZ"}));
     assert_eq!(hole_centres(&mut s), vec![[-30.0, 20.0], [30.0, 20.0]]);
 }
