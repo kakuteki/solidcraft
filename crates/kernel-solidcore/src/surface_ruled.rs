@@ -262,7 +262,7 @@ fn cut_back(pieces: &mut [(Brep, Vec<FaceProv>)], strips: &[Strip], joints: &[Jo
         let between = corners.iter().filter(|c| (c.0, c.1) == (a, b) || (c.0, c.1) == (b, a)).count();
         let common = new_ends(a).iter().filter(|p| near(new_ends(b), **p)).count();
         let whole_edges = [a, b].iter().all(|k| new_ends(*k).len() >= corners.iter().filter(|c| c.0 == *k || c.1 == *k).count());
-        if common > usize::MAX - between && !whole_edges {
+        if common < between || !whole_edges {
             return Err(refuse(at));
         }
         for k in [a, b] {
