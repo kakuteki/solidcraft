@@ -1569,7 +1569,7 @@ impl Joint {
             if ea.top.dist(eb.top) <= eps * 1e3 {
                 return Ok(Joint::Shared { at: vertex, top: (ea.top + eb.top) * 0.5 });
             }
-            return Ok(Joint::Cut { at: vertex, incoming: ea.top, outgoing: eb.top });
+            return Err(KernelError::Invalid("not supported yet: cutting back a curved strip".into()));
         }
         let refuse = |what: &str| KernelError::Invalid(format!("{what} at the corner at {vertex}"));
         if corners == RuledCorners::Mitre || inside {
