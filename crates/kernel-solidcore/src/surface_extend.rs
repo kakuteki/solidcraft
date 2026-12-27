@@ -1912,6 +1912,12 @@ fn too_long(r: &Refusal) -> bool {
     matches!(r, Refusal::TooFar { .. })
 }
 
+/// Whether `e` refuses a length because the sheet's sides, carried on, have crossed before it: a
+/// shorter one may build (#42124). Told by solidcore's words, which has no type for it.
+fn sides_run_out(e: &KernelError) -> bool {
+    matches!(e, KernelError::Invalid(m) if m.contains("the neighbours cross before the distance"))
+}
+
 /// The up-to search over `attempt` ([`solidcore_ops::ruled_strip::up_to_target`]), first
 /// `first` long and at most `longest` ([`first_length`]): a length the target misses lengthened,
 /// one too long ([`too_long`]) shortened, to the longest the kernel names as working where it
@@ -1928,6 +1934,8 @@ fn searched<T>(first: f64, longest: f64, target: &str, mut attempt: impl FnMut(f
     let mut refused = None;
     let mut past: Option<Refusal> = None;
     let mut halted: Option<KernelError> = None;
+    // the first length its own sides don't carry, said where no length reaches the target
+    let mut ran_out: Option<KernelError> = None;
     let found = solidcore_ops::ruled_strip::up_to_target(
         first,
         longest,
@@ -1941,7 +1949,22 @@ fn searched<T>(first: f64, longest: f64, target: &str, mut attempt: impl FnMut(f
                 Some(r @ Refusal::TooFar { why: ExtendRefusal::OverATurn, largest: Some(l), .. }) if length > *l => return Err(r.clone()),
                 _ => {}
             }
-            attempt(length).inspect_err(|r| {
+            let tried = attempt(length).map_err(|r| match r {
+                Refusal::Other(e) if sides_run_out(&e) => {
+                    ran_out.get_or_insert(e);
+                    Refusal::TooFar { at: None, distance: length, why: ExtendRefusal::CrossesOutline, largest: None }
+                }
+                r => r,
+            });
+            println!(
+                "PROBE   tried {length:.4}: {}",
+                match &tried {
+                    Ok(Some(_)) => "stopped at the target".to_string(),
+                    Ok(None) => "misses part of the target".to_string(),
+                    Err(r) => format!("{r:?}").chars().take(170).collect(),
+                }
+            );
+            tried.inspect_err(|r| {
                 if r.halts() {
                     halted = Some(KernelError::from(r.clone()));
                 } else {
@@ -1967,7 +1990,7 @@ fn searched<T>(first: f64, longest: f64, target: &str, mut attempt: impl FnMut(f
     match (found?, refused, past) {
         (Reach::Cut(cut), ..) => Ok(Reach::Cut(cut)),
         (_, Some(e), _) => Err(e),
-        (Reach::Folded, None, Some(r)) => Err(short_of(r, target)),
+        (Reach::Folded, None, Some(r)) => Err(ran_out.unwrap_or_else(|| short_of(r, target))),
         (found, None, _) => Ok(found),
     }
 }
