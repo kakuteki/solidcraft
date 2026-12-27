@@ -820,3 +820,25 @@ fn a_face_no_ray_can_test_leaves_the_gaps_unproven_as_before() {
     let out = walls.check_everywhere(2.0e6);
     assert_eq!((out.gaps, out.ok), (0, false));
 }
+
+/// Trace of #41968: prints why a face can't say whether a ray meets it. Asserts nothing.
+#[test]
+fn probe_trace_41968() {
+    use solidcraft_kernel::{BoolOp, boolean, box_solid, cylinder, transform_matrix};
+    let part = |height: f64, degrees: f64| {
+        let block = box_solid(Vec3::ZERO, Vec3::new(40.0, 30.0, 10.0)).unwrap();
+        let pocket = box_solid(Vec3::new(20.0, 10.0, 5.0), Vec3::new(30.0, 20.0, 10.0)).unwrap();
+        let block = boolean(&block, &pocket, BoolOp::Cut).unwrap().unwrap();
+        let pin = cylinder(Vec3::new(25.0, 10.0, 8.0), Vec3::Z, 2.0, height).unwrap();
+        let body = boolean(&block, &pin, BoolOp::Union).unwrap().unwrap();
+        let (s, c) = degrees.to_radians().det_sin_cos();
+        let turned = transform_matrix(&body, [[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
+        (turned, [[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [c, s, 0.0]])
+    };
+    for (height, degrees) in [(4.0, 0.0), (3.0, 45.0), (3.5, 45.0), (4.0, 45.0), (5.0, 45.0), (4.0, 25.0), (4.0, 30.0), (4.0, 60.0)] {
+        let (body, setups) = part(height, degrees);
+        eprintln!("TRACE ==== height {height} turned {degrees}");
+        let r = crate::machinability_body::analyse(&body, &setups, 1.5, 3.0).unwrap();
+        eprintln!("TRACE ---- shadows={} undercuts={:?} rounds={} corners={}", r.shadows, r.undercuts, r.rounds.len(), r.corners.len());
+    }
+}

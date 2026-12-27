@@ -457,6 +457,20 @@ impl Query {
                 .as_ref()
                 .and_then(enclosing_box)
                 .is_some_and(|(lo, hi)| outside_box(p, lo, hi, accept));
+            if !(within && away) {
+                let kind = format!("{:?}", face.surface);
+                eprintln!(
+                    "TRACE off-net f={f} p=({:.6},{:.6},{:.6}) within={within} away={away} turned_box={:?} domain={:?} net={:?} box={:?} surface={}",
+                    p.x,
+                    p.y,
+                    p.z,
+                    trace_turned(face, p, accept),
+                    face.domain,
+                    s.domain().range,
+                    face.parameters.as_ref().and_then(enclosing_box),
+                    kind.chars().take(160).collect::<String>()
+                );
+            }
             return (within && away).then_some(false);
         }
         // A face with no edge loops (a ball cavity read from a vertex loop, or none) is the whole
@@ -469,12 +483,27 @@ impl Query {
             )
             .then_some(true);
         }
-        let uv = self.face_uv(f, p, accept)?;
-        match self.inside(f, uv) {
+        let Some(uv) = self.face_uv(f, p, accept) else {
+            eprintln!("TRACE no-uv f={f} p={p:?}");
+            return None;
+        };
+        let inside = self.inside(f, uv);
+        let found = match inside {
             Some(true) => Some(true),
             _ if self.on_loops(f, p, accept) => Some(true),
             other => other,
+        };
+        if found.is_none() {
+            eprintln!(
+                "TRACE loops-refuse f={f} p=({:.6},{:.6},{:.6}) uv={uv:?} loops={} domain={:?}",
+                p.x,
+                p.y,
+                p.z,
+                face.loops.len(),
+                face.domain
+            );
         }
+        found
     }
 
     /// Whether `p` may lie within `accept` mm of face `f`'s parameter surface. A "no" is a proof:
@@ -2264,6 +2293,49 @@ fn enclosing_box(surface: &Surface) -> Option<(Vec3, Vec3)> {
         }
         _ => None,
     }
+}
+
+/// Trace only: whether the net's box along the surface's own axes leaves `p` out.
+fn trace_turned(face: &Face, p: Vec3, accept: f64) -> Option<bool> {
+    let axes = match face.surface.as_ref()? {
+        Surface::Plane { u_axis, v_axis, .. } => {
+            let (u, v) = (v3(*u_axis), v3(*v_axis));
+            [u, v, u.cross(v)]
+        }
+        Surface::Cylinder { frame, .. } => {
+            let (x, y) = (v3(frame.x_axis), v3(frame.y_axis));
+            [x, y, x.cross(y)]
+        }
+        _ => return None,
+    };
+    let Surface::Spline { points, .. } = face.parameters.as_ref()? else {
+        if let Surface::RationalSpline { homogeneous, .. } = face.parameters.as_ref()? {
+            let points: Vec<Vec3> = homogeneous
+                .iter()
+                .flatten()
+                .map(|h| Vec3::new(h[0] / h[3], h[1] / h[3], h[2] / h[3]))
+                .collect();
+            return Some(trace_outside(&axes, &points, p, accept));
+        }
+        return None;
+    };
+    let points: Vec<Vec3> = points.iter().flatten().map(|q| v3(*q)).collect();
+    Some(trace_outside(&axes, &points, p, accept))
+}
+
+fn trace_outside(axes: &[Vec3; 3], points: &[Vec3], p: Vec3, accept: f64) -> bool {
+    axes.iter().any(|a| {
+        let at = p.dot(*a);
+        let lo = points
+            .iter()
+            .map(|q| q.dot(*a))
+            .fold(f64::INFINITY, f64::min);
+        let hi = points
+            .iter()
+            .map(|q| q.dot(*a))
+            .fold(f64::NEG_INFINITY, f64::max);
+        at < lo - accept || at > hi + accept
+    })
 }
 
 /// Whether `p` lies outside the box `lo`..`hi` grown by `accept`, 1e-8 of the box's size and 1e-12
