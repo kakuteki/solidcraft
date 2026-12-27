@@ -1367,7 +1367,23 @@ fn measure_thickness(
                 tried += 1;
                 let (meets, untested) = q.ray_known(p, d, accept, f64::INFINITY);
                 spent[0] += unit_cost;
-                if untested.is_some() {
+                if let Some(face) = untested {
+                    let far = 4.0 * b.body.size() + 1.0;
+                    let (near_meets, near_untested) = q.ray_known(p, d, accept, far);
+                    let first = near_meets
+                        .iter()
+                        .find(|(s, g, _)| !(*g as u32 != own && q.face_contains(*g, p, accept) && q.face_contains(*g, p + d * (0.5 * s), accept)));
+                    eprintln!(
+                        "TRACE untested i={i} own={own} by_face={face} p=({:.6},{:.6},{:.6}) d=({:.3e},{:.3e},{:.3e}) limited: untested={near_untested:?} first={:?} all={:?}",
+                        p.x,
+                        p.y,
+                        p.z,
+                        d.x,
+                        d.y,
+                        d.z,
+                        first.map(|m| (m.0, m.1)),
+                        near_meets.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>()
+                    );
                     exact.push(i);
                     continue;
                 }
@@ -1407,6 +1423,7 @@ fn measure_thickness(
             let rays: Vec<(Vec3, Vec3)> = group.iter().map(|(_, r)| *r).collect();
             spent[1] += rays.len();
             for ((i, _), hit) in group.iter().zip(b.body.fire_rays(&rays)) {
+                eprintln!("TRACE fired i={i} start={start:.3e} hit={:?}", hit.as_ref().map(|h| h.as_ref().map(|h| h.depth)).map_err(|_| "refused"));
                 match (hit, thickness.get_mut(*i)) {
                     (Ok(Some(hit)), Some(slot)) if hit.depth.is_finite() => *slot = hit.depth + start,
                     (Ok(_), _) => {}
@@ -3688,6 +3705,22 @@ mod tests {
             assert!(measured > 0, "multi-feature ball mode must measure points: {out}");
             assert!(below_min > 0, "multi-feature ball mode must find 0.2 mm fins: {out}");
             assert!((thinnest - 0.2).abs() < 1e-3, "thinnest must be ~0.2 mm, got {thinnest}: {out}");
+        }
+    }
+
+    /// Trace of #41970: prints the rays that a face can't answer for. Asserts nothing.
+    #[test]
+    fn probe_trace_41970() {
+        for (axis, degrees) in [([1, 0, 0], 0), ([1, 0, 0], 38), ([1, 0, 0], 39), ([1, 0, 0], 45), ([0, 1, 0], 21), ([0, 1, 0], 45)] {
+            let mut s = Session::default();
+            s.execute("solid.box", &json!({"length": 40, "width": 20, "height": 5})).unwrap();
+            s.execute("solid.hole", &json!({"position": [10, 10, 5], "diameter": 6})).unwrap();
+            if degrees != 0 {
+                s.execute("solid.move", &json!({"bodies": ["Body1"], "axis": axis, "origin": [0, 0, 0], "angle": format!("{degrees} deg")})).unwrap();
+            }
+            eprintln!("TRACE ==== axis {axis:?} turned {degrees}");
+            let r = s.execute("inspect.thickness", &json!({})).unwrap();
+            eprintln!("TRACE ---- {}", r["bodies"][0]);
         }
     }
 }
