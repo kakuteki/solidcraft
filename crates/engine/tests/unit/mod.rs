@@ -35,6 +35,7 @@ pub(crate) mod panels {
     mod tests;
 }
 pub(crate) mod pattern_suppress_tests;
+pub(crate) mod probe_41751_tests;
 pub(crate) mod profile_curves_tests;
 pub(crate) mod profile_fallback_tests;
 pub(crate) mod profile_refs_tests;
