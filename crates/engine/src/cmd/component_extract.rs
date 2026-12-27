@@ -30,7 +30,6 @@ use super::{
     absolute, component_key, file_sha256, inherit_properties, link_mesh_feature, link_refused, link_target, reply, resolve, same_file,
     same_link_target, session_bodies, stored,
 };
-use crate::cmd::open_saved_model::{difference, divided_otherwise};
 use crate::params::{bad, str_};
 use crate::schema::component_link::{BreakLinkResult, CopiesResult, CopyInfo, ExtractResult, MAX_REPLACE, RenamedParameter, ReplaceWithLinkResult};
 use crate::{EngineError, Result, Session};
@@ -101,11 +100,9 @@ impl Solid {
 
     /// Whether two solids are the same: they measure the same, and then their corners, edges and
     /// faces lie in the same places, compared as an opened design's rebuild is with its saved model
-    /// ([`difference`]). A round face's seam is an edge there, and where it lies follows from how the
-    /// face was made: from the plane of the sketch, the side it was drilled from, a turn of the
-    /// component. The solid has no edge there, so two that differ are compared once more by what
-    /// their faces cover and the edges between different faces ([`divided_otherwise`]). A mesh, and
-    /// a solid the kernel cannot measure, is compared by [`Shape::matches`] alone.
+    /// ([`difference`](crate::cmd::open_saved_model::difference)). The order of the faces and how
+    /// they are divided don't matter there. A mesh, and a solid the kernel cannot measure, is
+    /// compared by [`Shape::matches`] alone.
     fn same(&self, other: &Solid) -> bool {
         let by_measure = |s: &Solid| s.body.is_mesh() || matches!(s.shape, Shape::Unmeasured { .. });
         let model = |s: &Solid| ModelBody::new(String::new(), s.body.clone(), 0);
@@ -113,8 +110,7 @@ impl Solid {
             && (by_measure(self)
                 || by_measure(other)
                 || same_record(&self.body, &other.body)
-                || difference(&model(self), Some(&model(other))).is_none()
-                || divided_otherwise(&self.body, &other.body).is_ok())
+                || crate::cmd::open_saved_model::difference(&model(self), Some(&model(other))).is_none())
     }
 }
 
@@ -2385,6 +2381,7 @@ fn number_the_only_part(next: &mut Session, s: &Session, comp: u64, new_features
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::cmd::open_saved_model::difference;
     use std::path::PathBuf;
 
     fn run(s: &mut Session, id: &str, p: Value) -> Value {
