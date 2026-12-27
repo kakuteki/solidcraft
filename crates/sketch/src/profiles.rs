@@ -2291,9 +2291,9 @@ fn side_of(shape: &Shape, q: Vec2) -> f64 {
 
 /// The part of the free-form segment `seg` from `from` to `to` (two points on it), in that
 /// direction; `None` when either point lies further than `tol` from the segment or the two are
-/// one point of it.
-fn exact_between(seg: &Seg2, from: Vec2, to: Vec2, tol: f64) -> Option<Seg2> {
-    let (t0, t1) = (seg.closest_param(from), seg.closest_param(to));
+/// one point of it. The points lie on the chord sampled between the parameters `on`.
+fn exact_between(seg: &Seg2, from: Vec2, to: Vec2, on: (f64, f64), tol: f64) -> Option<Seg2> {
+    let (t0, t1) = (place_on(seg, from, on), place_on(seg, to, on));
     if seg.point_at(t0).dist(from) > tol || seg.point_at(t1).dist(to) > tol || (t1 - t0).abs() < 1e-12 {
         return None;
     }
@@ -3369,12 +3369,15 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
     // curve by the part of the exact curve it stands for, so that the turn at a corner sees the
     // curve's own tangent and bend (a chord of a spline that leaves a corner along an arc, on
     // the arc's outside, starts off on its inside).
+    let stretch = |ci: usize, k: usize, j: usize| -> (f64, f64) {
+        places.get(&(ci, k)).and_then(|at| at.get(j).copied().zip(at.get(j + 1).copied())).unwrap_or((0.0, 1.0))
+    };
     let course_of = |h: usize| -> Option<Seg2> {
         let (seg, _, _) = half_edge(&edges, h)?;
-        let Some((ci, k, _, _)) = edges.get(h / 2).and_then(|e| e.tag) else { return Some(seg) };
+        let Some((ci, k, j, _)) = edges.get(h / 2).and_then(|e| e.tag) else { return Some(seg) };
         #[cfg(test)]
         tests::island_course::SPLITS.with(|n| n.set(n.get() + 1));
-        Some(exact.get(&ci).and_then(|ex| ex.get(k)).and_then(|ex| exact_between(ex, seg.start(), seg.end(), tol)).unwrap_or(seg))
+        Some(exact.get(&ci).and_then(|ex| ex.get(k)).and_then(|ex| exact_between(ex, seg.start(), seg.end(), stretch(ci, k, j), tol)).unwrap_or(seg))
     };
     // The walk asks for a half-edge's course when it takes it, at its twin, and at each corner
     // it turns past it. It depends only on the edge, which no pass changes: worked out once.
@@ -3397,8 +3400,8 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         // curves stay within the tolerance of each other all the way, as near the ends of a side
         // drawn twice.
         let part = |e: &Edge| {
-            let (ci, k, _, _) = e.tag?;
-            exact_between(exact.get(&ci)?.get(k)?, e.seg.start(), e.seg.end(), tol)
+            let (ci, k, j, _) = e.tag?;
+            exact_between(exact.get(&ci)?.get(k)?, e.seg.start(), e.seg.end(), stretch(ci, k, j), tol)
         };
         let one_course = |a: &Edge, b: &Edge| {
             turns == Turns::ByPieces
@@ -5229,9 +5232,9 @@ mod tests {
     fn exact_between_ends_a_conic_part_at_its_given_point() {
         let conic = Seg2::Conic { a: Vec2::new(0.0, 0.0), apex: Vec2::new(1.0, 1.0), b: Vec2::new(2.0, 0.0), w: 0.5 };
         let (from, to) = (conic.point_at(0.5), conic.point_at(0.75));
-        let part = exact_between(&conic, from, to, 1e-9).expect("both points lie on the conic");
+        let part = exact_between(&conic, from, to, (0.0, 1.0), 1e-9).expect("both points lie on the conic");
         assert!(part.start().dist(from) < 1e-9 && part.end().dist(to) < 1e-9, "{part:?}");
-        let back = exact_between(&conic, to, from, 1e-9).expect("both points lie on the conic");
+        let back = exact_between(&conic, to, from, (0.0, 1.0), 1e-9).expect("both points lie on the conic");
         assert!(back.start().dist(to) < 1e-9 && back.end().dist(from) < 1e-9, "{back:?}");
     }
 
