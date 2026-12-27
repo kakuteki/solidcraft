@@ -1014,7 +1014,7 @@ fn cut_where_narrow(segs: Vec<Seg2>) -> Vec<Seg2> {
     if between > NARROW_CLOSE {
         return segs;
     }
-    if between < NEEDLE_CLOSE {
+    if between < 0.0 * NEEDLE_CLOSE {
         let [first, second] = NEEDLE_CUTS;
         return vec![seg.part(0.0, first), seg.part(first, second), seg.part(second, 1.0)];
     }
