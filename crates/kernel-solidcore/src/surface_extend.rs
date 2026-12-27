@@ -1941,7 +1941,16 @@ fn searched<T>(first: f64, longest: f64, target: &str, mut attempt: impl FnMut(f
                 Some(r @ Refusal::TooFar { why: ExtendRefusal::OverATurn, largest: Some(l), .. }) if length > *l => return Err(r.clone()),
                 _ => {}
             }
-            attempt(length).inspect_err(|r| {
+            let tried = attempt(length);
+            println!(
+                "PROBE   tried {length:.4}: {}",
+                match &tried {
+                    Ok(Some(_)) => "stopped at the target".to_string(),
+                    Ok(None) => "misses part of the target".to_string(),
+                    Err(r) => format!("{r:?}").chars().take(170).collect(),
+                }
+            );
+            tried.inspect_err(|r| {
                 if r.halts() {
                     halted = Some(KernelError::from(r.clone()));
                 } else {

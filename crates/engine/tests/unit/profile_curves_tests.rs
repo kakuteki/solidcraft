@@ -980,3 +980,41 @@ fn an_extrude_of_every_profile_of_a_large_simple_outline_is_quiet() {
     assert_eq!(s.model.result(id).and_then(|r| r.warning.clone()), None);
     assert!(elapsed < std::time::Duration::from_secs(10), "extrude of every profile of a {n}-line outline took {elapsed:?}");
 }
+
+/// Not for a pull request: the lengths Surface Extend tries on a sheet whose sides meet 50 mm out,
+/// up to a wall 30 mm out behind a rib (`Some`: where it starts), or up to a wall alone (#42124).
+#[test]
+fn probe_42124() {
+    let cases = [(Some(15), 40), (Some(19), 40), (Some(20), 40), (Some(24), 40), (None, 45), (None, 52), (None, 65)];
+    for (rib, wall) in cases {
+        for one_face in [false, true] {
+            if one_face && rib.is_some() {
+                continue;
+            }
+            let mut s = crate::session();
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "SP"}));
+            run(&mut s, "sketch.line", json!({"points": [[0, -6], [10, -5], [10, 5], [0, 6]], "closed": true}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "surface.patch", json!({"sketch": "SP", "body_name": "P"}));
+            run(
+                &mut s,
+                "solid.box",
+                json!({"length": 5, "width": 180, "height": 10, "corner": [wall, -90, -5], "operation": "new", "body_name": "B"}),
+            );
+            if let Some(x) = rib {
+                run(
+                    &mut s,
+                    "solid.box",
+                    json!({"length": wall + 2 - x, "width": 2, "height": 10, "corner": [x, -1, -5], "operation": "join", "targets": ["B"]}),
+                );
+            }
+            println!("PROBE rib {rib:?} wall {wall} one face {one_face}");
+            let to = if one_face { json!({"body": "B", "point": [wall, 0, 0]}) } else { json!({"body": "B"}) };
+            let done = s.execute("surface.extend", &json!({"body": "P", "edges": [[10, 0, 0]], "mode": "natural", "up_to": to}));
+            match done {
+                Ok(_) => println!("PROBE   area {}", run(&mut s, "inspect.measure", json!({"bodies": ["P"]}))["bodies"][0]["area_mm2"]),
+                Err(e) => println!("PROBE   refused: {e}"),
+            }
+        }
+    }
+}
