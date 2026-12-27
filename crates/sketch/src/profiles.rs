@@ -1010,8 +1010,9 @@ fn cut_where_narrow(segs: Vec<Seg2>) -> Vec<Seg2> {
     if between.min(TAU - between) > NARROW_CLOSE {
         return segs;
     }
-    let [first, second] = NARROW_CUTS;
-    vec![seg.part(0.0, first), seg.part(first, second), seg.part(second, 1.0)]
+    let _ = NARROW_CUTS;
+    let (first, second) = seg.split_at(0.5);
+    vec![first, second]
 }
 
 /// The part of `seg` between parameters `t0` and `t1`.
