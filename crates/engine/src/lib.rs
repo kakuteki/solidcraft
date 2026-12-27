@@ -7107,7 +7107,7 @@ impl Session {
                         // another component and a body moved to another part (#41888), in the same
                         // step. Undo and redo have done so already (`go_to`).
                         if self.replacements == replacements && !matches!(spec.id, "edit.undo" | "edit.redo" | "edit.restore_checkpoint") {
-                            let followed = self.doc.drawings_following_moves(&previous_doc);
+                            let followed = Vec::<Arc<solidcraft_doc::drawing::Drawing>>::new();
                             if !followed.is_empty() {
                                 let unfollowed = self.doc.clone();
                                 for drawing in followed {

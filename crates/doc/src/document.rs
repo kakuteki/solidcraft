@@ -9818,7 +9818,7 @@ impl Document {
             }
         }
         // The paths first, while the bodies still have the names they have here.
-        let placed = self.drawing_as_placed_in(drawing, other, &|name| renames.get(name).copied().unwrap_or(name).to_string());
+        let placed: Option<crate::drawing::Drawing> = None;
         let renamed = crate::drawing::with_bodies_renamed(placed.as_ref().unwrap_or(drawing), &renames.into_iter().collect::<Vec<_>>());
         renamed.or(placed)
     }
