@@ -487,7 +487,9 @@ pub fn fillet_tapered(body: &Body, edges: &[Vec3], radius: f64) -> Result<(Body,
 /// [`fillet_tapered`], with the picks whose edges a larger, overflowing constant round removed
 /// whole: they have no round.
 pub fn fillet_tapered_removing(body: &Body, edges: &[Vec3], radius: f64) -> Result<(Body, Vec<Option<Taper>>, Vec<Vec3>)> {
-    let removing = |body: &Body, edges: &[Vec3]| crate::blend::fillet_turning_removing(body, edges, radius, crate::FilletTurn::Mitre);
+    let removing = |body: &Body, edges: &[Vec3]| {
+        crate::blend::fillet_turning_removing(body, edges, radius, crate::FilletTurn::Mitre).map(|(b, _)| (b, Vec::new()))
+    };
     let _span = solidcraft_profile::span("kernel", "fillet_tapered");
     let why = match removing(body, edges) {
         Err(KernelError::TooLarge(why)) => why,
