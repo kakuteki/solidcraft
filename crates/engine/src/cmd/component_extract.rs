@@ -2381,7 +2381,6 @@ fn number_the_only_part(next: &mut Session, s: &Session, comp: u64, new_features
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::cmd::open_saved_model::difference;
     use std::path::PathBuf;
 
     fn run(s: &mut Session, id: &str, p: Value) -> Value {
@@ -5250,6 +5249,7 @@ mod tests {
     /// told apart whatever its seam.
     #[test]
     fn the_seam_of_a_hole_is_no_part_of_the_solid() {
+        use crate::cmd::open_saved_model::difference;
         let holes = [[20.0, 15.0], [80.0, 45.0]];
         let body = |s: &Session| s.model.state().bodies[0].body.clone();
         let drawn = |holes: &[[f64; 2]], quarter: bool| {
