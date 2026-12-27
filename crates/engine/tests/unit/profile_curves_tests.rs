@@ -1257,3 +1257,60 @@ fn probe_random_self_crossing_cubics() {
         eprintln!("PROBE TOTAL 0.74.0 {was}, now {is}: {n}");
     }
 }
+
+/// A DXF of one cubic spline of one span through its control `points`, for closed ones.
+fn cubic_dxf(points: [[f64; 2]; 4]) -> String {
+    let knots = "40\n0\n".repeat(4) + &"40\n1\n".repeat(4);
+    let points: String = points.iter().map(|[x, y]| format!("10\n{x}\n20\n{y}\n30\n0\n")).collect();
+    format!("0\nSECTION\n2\nENTITIES\n0\nSPLINE\n70\n0\n71\n3\n72\n8\n73\n4\n{knots}{points}0\nENDSEC\n0\nEOF\n")
+}
+
+/// #41767: closed splines that touch another outline at the point they close at extrude as bodies of
+/// their own, whichever way round each is drawn. The spline has an area of 18, the triangle of 30:
+/// two such splines were refused ("a face between two material regions"), and beside the triangle
+/// the spline was lost without a message.
+#[test]
+fn closed_splines_touching_where_they_close_extrude_apart() {
+    let right = [[0.0, 0.0], [5.0, -8.0], [15.0, 0.0], [0.0, 0.0]];
+    let left = right.map(|[x, y]: [f64; 2]| [-x, -y]);
+    let turned = |p: [[f64; 2]; 4]| [p[3], p[2], p[1], p[0]];
+    let triangle = json!({"points": [[0, 0], [-10, 3], [-10, -3], [0, 0]]});
+    for first in [right, turned(right)] {
+        for (what, second, want) in [
+            ("two splines", Some(left), [180.0, 180.0]),
+            ("two splines, one turned", Some(turned(left)), [180.0, 180.0]),
+            ("a spline and a triangle", None, [180.0, 300.0]),
+        ] {
+            let mut s = crate::session();
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+            run(&mut s, "sketch.insert_dxf", json!({"text": cubic_dxf(first)}));
+            match second {
+                Some(points) => run(&mut s, "sketch.insert_dxf", json!({"text": cubic_dxf(points)})),
+                None => run(&mut s, "sketch.line", triangle.clone()),
+            };
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 10, "body_name": "P"}));
+            let got: Vec<f64> = measured(&mut s).iter().map(|b| b.0).collect();
+            assert!(got.len() == 2 && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6 * w), "{what}: {got:?}, wanted {want:?}");
+        }
+    }
+}
+
+/// A figure of eight of one span whose chords cross within 0.000004 mm of the curve's own crossing:
+/// x = 200 t (t² - 0.36) (t² - 1), y = -40 t² for t from -1 to 1, with lobes of 280.588 and
+/// 573.159 mm². The larger one came out as their difference, 292.571. At 0.99 of its size the
+/// crossing is among the curve's samples.
+#[test]
+fn both_lobes_of_an_eight_whose_chords_cross_on_the_curve_extrude() {
+    let eight = [[0.0, -40.0], [102.4, -8.0], [-268.8, 8.0], [268.8, 8.0], [-102.4, -8.0], [0.0, -40.0]];
+    for scale in [1.0, 0.99] {
+        let mut s = crate::session();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+        run(&mut s, "sketch.spline.control_point", json!({"points": eight.map(|[x, y]: [f64; 2]| [scale * x, scale * y]), "degree": 5}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 10, "body_name": "P"}));
+        let got: Vec<f64> = measured(&mut s).iter().map(|b| b.0).collect();
+        let want = [2805.877029, 5731.591314].map(|v| v * scale * scale);
+        assert!(got.len() == 2 && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6 * w), "{scale}: {got:?}, wanted {want:?}");
+    }
+}
