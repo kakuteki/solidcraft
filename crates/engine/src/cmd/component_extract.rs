@@ -64,10 +64,8 @@ impl Shape {
         })
     }
 
-    /// Whether two solids measure the same, within what a STEP round trip changes in the measure
-    /// of a curved face (a cylinder's volume by about 1e-5). Different solids can: a beam with its
-    /// two holes nearer the middle, a plate and its mirror image (#42417). So it only spares
-    /// [`Solid::same`] most of the comparisons of faces.
+    /// Whether two solids are the same, within what a STEP round trip changes in the measure
+    /// of a curved face (a cylinder's volume by about 1e-5).
     fn matches(&self, other: &Shape) -> bool {
         let same_box = |a: &solidcraft_geom::Aabb3, b: &solidcraft_geom::Aabb3| {
             let tolerance = 1e-4 * (1.0 + (a.max - a.min).len());
@@ -87,36 +85,9 @@ impl Shape {
     }
 }
 
-/// A solid and its measure.
-struct Solid {
-    shape: Shape,
-    body: solidcraft_kernel::Body,
-}
-
-impl Solid {
-    fn of(b: &solidcraft_kernel::Body) -> Result<Solid> {
-        Ok(Solid { shape: Shape::of(b)?, body: b.clone() })
-    }
-
-    /// Whether two solids are the same: they measure the same, and then their corners, edges and
-    /// faces lie in the same places, compared as an opened design's rebuild is with its saved model
-    /// ([`difference`](crate::cmd::open_saved_model::difference)). The order of the faces and how
-    /// they are divided don't matter there. A mesh, and a solid the kernel cannot measure, is
-    /// compared by [`Shape::matches`] alone.
-    fn same(&self, other: &Solid) -> bool {
-        let by_measure = |s: &Solid| s.body.is_mesh() || matches!(s.shape, Shape::Unmeasured { .. });
-        let model = |s: &Solid| ModelBody::new(String::new(), s.body.clone(), 0);
-        self.shape.matches(&other.shape)
-            && (by_measure(self)
-                || by_measure(other)
-                || same_record(&self.body, &other.body)
-                || crate::cmd::open_saved_model::difference(&model(self), Some(&model(other))).is_none())
-    }
-}
-
-/// Whether two solids are the same (see [`Solid::same`]).
+/// Whether two solids measure the same (see [`Shape::matches`]).
 fn same_solid(a: &solidcraft_kernel::Body, b: &solidcraft_kernel::Body) -> Result<bool> {
-    Ok(Solid::of(a)?.same(&Solid::of(b)?))
+    Ok(Shape::of(a)?.matches(&Shape::of(b)?))
 }
 
 /// Whether two B-rep bodies have the same content ([`solidcraft_kernel::Body::same_content`]): a
@@ -147,9 +118,9 @@ fn on_all_cores<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> std::result::Re
         .collect()
 }
 
-/// Each piece of each body of `bodies`, measured on all cores.
-fn pieces_of(bodies: &[&ModelBody]) -> Vec<Result<Vec<Solid>>> {
-    on_all_cores(bodies, |b| b.body.lumps().map_err(|e| e.to_string())?.iter().map(|lump| Solid::of(lump).map_err(|e| e.to_string())).collect())
+/// The measure of each piece of each body of `bodies`, measured on all cores.
+fn pieces_of(bodies: &[&ModelBody]) -> Vec<Result<Vec<Shape>>> {
+    on_all_cores(bodies, |b| b.body.lumps().map_err(|e| e.to_string())?.iter().map(|lump| Shape::of(lump).map_err(|e| e.to_string())).collect())
 }
 
 /// Whether `a` and `b` are the same solids, whatever they are called.
@@ -159,10 +130,10 @@ fn same_solids(a: &[&ModelBody], b: &[&ModelBody]) -> Result<bool> {
 
 /// The first body of `a` that `b` has no same solids for, or what `b` has more of, whatever they
 /// are called. A body rebuilt under the same name is compared with that body first, by its record
-/// and then as a solid ([`Solid::same`]): a change early in the timeline rebuilds every later body,
-/// and measuring them all against each other cost a large assembly minutes. The others are compared
+/// and then by its measure: a change early in the timeline rebuilds every later body, and
+/// measuring them all against each other cost a large assembly minutes. The others are compared
 /// piece by piece: a link brings a body made of separate pieces back as one body per piece. Each
-/// piece is measured once, and its faces are compared only with a piece that measures the same.
+/// piece is measured once.
 fn unmatched(a: &[&ModelBody], b: &[&ModelBody]) -> Result<Option<String>> {
     let mut left: Vec<&ModelBody> = b.to_vec();
     let mut rest = Vec::new();
@@ -202,14 +173,14 @@ fn unmatched(a: &[&ModelBody], b: &[&ModelBody]) -> Result<Option<String>> {
         }
     }
     let mut pieces = Vec::new();
-    for solids in pieces_of(&left) {
-        pieces.extend(solids?);
+    for shapes in pieces_of(&left) {
+        pieces.extend(shapes?);
     }
     // The changed bodies a few at a time: the first one with no same pieces ends the comparison
     for chunk in changed.chunks(64) {
-        for (x, solids) in chunk.iter().zip(pieces_of(chunk)) {
-            for solid in solids? {
-                match pieces.iter().position(|y| solid.same(y)) {
+        for (x, shapes) in chunk.iter().zip(pieces_of(chunk)) {
+            for shape in shapes? {
+                match pieces.iter().position(|y| shape.matches(y)) {
                     Some(i) => drop(pieces.swap_remove(i)),
                     None => return Ok(Some(format!("body {}", x.name))),
                 }
