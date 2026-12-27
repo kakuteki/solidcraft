@@ -1260,7 +1260,7 @@ fn probe_random_self_crossing_cubics() {
 
 /// A DXF of one cubic spline of one span through its control `points`, for closed ones.
 fn cubic_dxf(points: [[f64; 2]; 4]) -> String {
-    let knots = "40\n0\n".repeat(4) + &"40\n1\n".repeat(4);
+    let knots = format!("{}{}", "40\n0\n".repeat(4), "40\n1\n".repeat(4));
     let points: String = points.iter().map(|[x, y]| format!("10\n{x}\n20\n{y}\n30\n0\n")).collect();
     format!("0\nSECTION\n2\nENTITIES\n0\nSPLINE\n70\n0\n71\n3\n72\n8\n73\n4\n{knots}{points}0\nENDSEC\n0\nEOF\n")
 }
