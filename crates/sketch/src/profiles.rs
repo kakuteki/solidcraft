@@ -674,6 +674,24 @@ fn restore_exact(
             }
             _ => false,
         };
+        if let (Some(seg), Some((_, k, fwd))) = (full, k0) {
+            let (a, b) = (plain.first().map(Seg2::start).unwrap_or_default(), plain.last().map(Seg2::end).unwrap_or_default());
+            let js: Vec<usize> = run.iter().filter_map(|x| tags.get(*x).copied().flatten().map(|((_, _, j, _), _)| j)).collect();
+            let jumps: Vec<(usize, usize)> = js.windows(2).filter(|w| w[0].abs_diff(w[1]) > 1).map(|w| (w[0], w[1])).collect();
+            eprintln!(
+                "   run on segment {k} ({}): {} pieces, chords {:?} to {:?}, jumps {jumps:?}, whole {whole}, from ({:.4}, {:.4}) at nearest t {:.5} to ({:.4}, {:.4}) at {:.5}",
+                if fwd { "forward" } else { "back" },
+                run.len(),
+                js.first(),
+                js.last(),
+                a.x,
+                a.y,
+                seg.closest_param(a),
+                b.x,
+                b.y,
+                seg.closest_param(b)
+            );
+        }
         runs.push(match full {
             Some(seg) if whole => Run::Exact { seg, t0: 0.0, t1: 1.0, fixed: (true, true), plain, chords: (false, false) },
             Some(seg) => {
@@ -3296,7 +3314,34 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         let Some((ci, k, _, _)) = edges.get(h / 2).and_then(|e| e.tag) else { return Some(seg) };
         #[cfg(test)]
         tests::island_course::SPLITS.with(|n| n.set(n.get() + 1));
-        Some(exact.get(&ci).and_then(|ex| ex.get(k)).and_then(|ex| exact_between(ex, seg.start(), seg.end(), tol)).unwrap_or(seg))
+        let ex = exact.get(&ci).and_then(|ex| ex.get(k))?;
+        let part = exact_between(ex, seg.start(), seg.end(), tol);
+        let deg = |v: Vec2| v.angle().to_degrees();
+        if h.is_multiple_of(2) {
+            let (t0, t1) = (ex.closest_param(seg.start()), ex.closest_param(seg.end()));
+            let (Some((_, _, j, count)), Some(e)) = (edges.get(h / 2).and_then(|e| e.tag), edges.get(h / 2)) else { return Some(seg) };
+            let busy = |n: usize| edges.iter().filter(|e| e.u == n || e.v == n).count() > 2;
+            if busy(e.u) || busy(e.v) {
+                eprintln!(
+                    "  edge {} chord {j} of {count}, node {} to {}: chord t {:.5}..{:.5}, nearest t {t0:.5} (off {:.1e}) and {t1:.5} (off {:.1e}); chord leaves at {:.2} deg, ends at {:.2}; the exact part {}",
+                    h / 2,
+                    e.u,
+                    e.v,
+                    j as f64 / count as f64,
+                    (j + 1) as f64 / count as f64,
+                    ex.point_at(t0).dist(seg.start()),
+                    ex.point_at(t1).dist(seg.end()),
+                    deg(seg.start_tangent()),
+                    deg(seg.end_tangent()),
+                    part.map_or("is none: the chord is used".to_string(), |p| format!(
+                        "leaves at {:.2} deg, ends at {:.2}",
+                        deg(p.start_tangent()),
+                        deg(p.end_tangent())
+                    ))
+                );
+            }
+        }
+        Some(part.unwrap_or(seg))
     };
     // The walk asks for a half-edge's course when it takes it, at its twin, and at each corner
     // it turns past it. It depends only on the edge, which no pass changes: worked out once.
@@ -3387,6 +3432,29 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         let joints = node_joints(n, &edges, &alive);
         let walks = closed_walks(n, &edges, &alive, corners, &course);
         let whole = pass == 0 && walks_every_region(n, &edges, &alive, &walks);
+        eprintln!(
+            " {}: {n} nodes, {} edges, every region walked: {whole}",
+            if turns == Turns::ByPieces { "by pieces" } else { "by curves" },
+            edges.len()
+        );
+        for w in &walks {
+            let area: f64 = w.iter().filter_map(|h| half_edge(&edges, *h)).map(|(s, _, _)| 0.5 * s.start().cross(s.end())).sum();
+            let mut runs: Vec<String> = Vec::new();
+            for h in w {
+                let Some(e) = edges.get(h / 2) else { continue };
+                let name = format!("{}{}", e.id, if h % 2 == 0 { "+" } else { "-" });
+                let j = e.tag.map_or(-1, |t| t.2 as i64);
+                match runs.last_mut() {
+                    Some(last) if last.starts_with(&format!("{name}[")) => {
+                        let first = last.split("..").next().unwrap_or("").to_string();
+                        let end: i64 = last.trim_end_matches(']').rsplit("..").next().and_then(|t| t.parse().ok()).unwrap_or(-9);
+                        if (end - j).abs() <= 1 { *last = format!("{first}..{j}]") } else { runs.push(format!("{name}[{j}..{j}]")) }
+                    }
+                    _ => runs.push(format!("{name}[{j}..{j}]")),
+                }
+            }
+            eprintln!("  walk of {} pieces, chord area {area:.3}: {}", w.len(), runs.join(" "));
+        }
         let mut traces: Vec<Walk> = Vec::new();
         for mut hs in walks {
             let Some(&start) = hs.first() else { continue };
@@ -3452,6 +3520,7 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
             let Walk { start, hs, ids, alts, coverage_tags, .. } = trace;
             let lp = Loop2 { segs: close_line_joints(segs, ENDPOINT_JOIN_TOL) };
             let area = lp.signed_area();
+            eprintln!("  restored: {} segments, area {area:.3}", lp.segs.len());
             let perimeter: f64 = lp.segs.iter().map(Seg2::length).sum();
             // A sliver a chorded curve's chords leave against an analytic curve where the two
             // only touch: the tangent contact is found as two crossings a few hundredths apart. The
@@ -5121,6 +5190,61 @@ mod tests {
         assert!(part.start().dist(from) < 1e-9 && part.end().dist(to) < 1e-9, "{part:?}");
         let back = exact_between(&conic, to, from, 1e-9).expect("both points lie on the conic");
         assert!(back.start().dist(to) < 1e-9 && back.end().dist(from) < 1e-9, "{back:?}");
+    }
+
+    /// Control points of one cubic. [`CROSSING`] crosses itself at x = 15, [`CLOSED`] ends where it
+    /// starts, at a corner.
+    type Cubic = [(f64, f64); 4];
+    const CROSSING: Cubic = [(0.0, 0.0), (80.0, 40.0), (-50.0, 40.0), (30.0, 0.0)];
+    const CLOSED: Cubic = [(0.0, 0.0), (5.0, -8.0), (15.0, 0.0), (0.0, 0.0)];
+
+    /// A sketch of `cubics` and `lines` (each a chain of points).
+    fn with_double_points(cubics: &[Cubic], lines: &[&[(f64, f64)]]) -> Sketch {
+        let mut sk = Sketch::new();
+        for cubic in cubics {
+            let pts = cubic.iter().map(|&(x, y)| sk.add_point(Vec2::new(x, y), None).unwrap()).collect();
+            sk.add_curve(CurveKind::Spline { pts, control: true, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None).unwrap();
+        }
+        for chain in lines {
+            let pts: Vec<usize> = chain.iter().map(|&(x, y)| sk.add_point(Vec2::new(x, y), None).unwrap()).collect();
+            for ends in pts.windows(2) {
+                sk.add_curve(CurveKind::Line { a: ends[0], b: ends[1] }, None).unwrap();
+            }
+        }
+        sk
+    }
+
+    /// The regions of the sketch, smallest first: each its area and how many pieces bound it.
+    fn regions_of(sk: &Sketch) -> Vec<(f64, usize)> {
+        let mut found: Vec<(f64, usize)> = find_profiles(sk).iter().map(|p| (p.region.area(), p.region.outer.segs.len())).collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found
+    }
+
+    #[test]
+    fn probe_trace_1_self_crossing_and_a_line() {
+        eprintln!("CASE 1: #41751");
+        eprintln!("regions: {:?}", regions_of(&with_double_points(&[CROSSING], &[&[(30.0, 0.0), (0.0, 0.0)]])));
+    }
+
+    #[test]
+    fn probe_trace_3_two_closed_splines() {
+        eprintln!("CASE 3: #41767");
+        eprintln!("regions: {:?}", regions_of(&with_double_points(&[CLOSED, CLOSED.map(|(x, y)| (-x, -y))], &[])));
+    }
+
+    #[test]
+    fn probe_trace_4_a_closed_spline_and_a_triangle() {
+        eprintln!("CASE 4: the triangle");
+        eprintln!("regions: {:?}", regions_of(&with_double_points(&[CLOSED], &[&[(0.0, 0.0), (-10.0, 3.0), (-10.0, -3.0), (0.0, 0.0)]])));
+    }
+
+    #[test]
+    fn probe_trace_5_a_closed_spline_alone_both_ways_round() {
+        for (name, c) in [("as drawn", CLOSED), ("reversed", [CLOSED[3], CLOSED[2], CLOSED[1], CLOSED[0]])] {
+            eprintln!("CASE 5: one closed spline, {name}");
+            eprintln!("regions: {:?}", regions_of(&with_double_points(&[c], &[])));
+        }
     }
 
     fn text_into(sk: &mut Sketch, text: &str, at: Vec2, height: f64) {
