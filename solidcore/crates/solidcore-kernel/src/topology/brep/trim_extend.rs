@@ -43,6 +43,7 @@ use crate::math::{Point3, Vec3};
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::primitive::api_curves::create_line_segment;
+use crate::surface::extend::ExtendRefusal;
 use crate::surface::plane::Plane;
 use crate::surface::surface::p2::SurfaceKind;
 use crate::surface::surface::Surface;
@@ -668,7 +669,11 @@ pub(crate) fn grown(k: &Kernel, b: &Brep, f: FaceId, e: EdgeId, how: Move) -> Re
         if straight {
             let run = picked.direction(k, false)?;
             if (w1 - w0).dot(run) <= tol {
-                return Err(unsupported("the neighbours cross before the distance"));
+                return Err(SolidError::ExtendRefused {
+                    operation: OP,
+                    refusal: ExtendRefusal::SidesMeet,
+                    distance: None,
+                });
             }
         }
         if let Move::Through(p) = how {
