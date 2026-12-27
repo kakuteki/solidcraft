@@ -4122,14 +4122,6 @@ fn resize(s: &mut Session, p: &Value) -> Result<Value> {
     let mode = thread_mode(p, cmd, &part.family, ThreadMode::of(&part))?;
     check_turns(&part.family, &sh, mode).map_err(|e| bad(cmd, e))?;
     let old_shape = shape(&part.family, &part.size, part.length).ok();
-    let added = added_features(s, comp, &part.family, old_shape.as_ref().unwrap_or(&sh), ThreadMode::of(&part))?;
-    if !added.is_empty() {
-        let names = added.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ");
-        // Features of a part placed more than once can't be moved out of it.
-        let placed_once = s.doc.occurrences.iter().filter(|o| o.component == comp).count() == 1;
-        let first = if placed_once { "Delete that yourself or move it to another component first" } else { "Delete that yourself first" };
-        return Err(bad(cmd, format!("building the part again would delete what was added to it: {names}. {first}, or keep the part as it is")));
-    }
     // A feature already failing is not the resize's to answer for (#28328).
     let failing: std::collections::HashSet<u64> = s.model.results.iter().filter(|r| r.error.is_some()).map(|r| r.id).collect();
     // Later features can use the body by name. Build its replacement at the original slot
