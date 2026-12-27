@@ -6161,7 +6161,13 @@ fn blend_routes(
             match crate::attempts::run_opt("ops.blend.strips_without_their_ends", || {
                 strips_without_their_ends(body, asked, options)
             }) {
-                Ok(Some(StripsAlone::Built(made))) => return Ok(made),
+                Ok(Some(StripsAlone::Built(made))) => {
+                    return Ok(Blended {
+                        dropped: vec![false; edges.len()],
+                        holes: Vec::new(),
+                        made,
+                    });
+                }
                 Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
                     return Err(e);
                 }
@@ -7466,7 +7472,7 @@ fn crossing_in_turns(
     // order is built too, and the body with fewer edges is the answer
     let forward: Vec<usize> = (0..turns).collect();
     let backward: Vec<usize> = (0..turns).rev().collect();
-    let mut held: Option<(Body, Blended)> = None;
+    let mut held: Option<(Body, Vec<usize>)> = None;
     for sequence in [forward, backward] {
         let turned = Turned {
             places: &places,
@@ -7510,7 +7516,11 @@ fn crossing_in_turns(
         return Ok(None);
     };
     body.take_from(&out);
-    Ok(Some(made))
+    Ok(Some(Blended {
+        dropped: vec![false; edges.len()],
+        holes: Vec::new(),
+        made,
+    }))
 }
 
 /// How many specks of an edge `body` has beside blends of the sizes `each`
@@ -7626,7 +7636,11 @@ fn sides_in_turns(
     if !body.take_from_unchanged(&out, seen) {
         return Err(Error::ChangedMeanwhile);
     }
-    Ok(Some(made))
+    Ok(Some(Blended {
+        dropped: vec![false; edges.len()],
+        holes: Vec::new(),
+        made,
+    }))
 }
 
 /// Whether a sharp edge of `out` still runs along one of the edges of `body` at `places` in its
@@ -8321,7 +8335,11 @@ fn pinched_wall_in_turns(
             if !body.take_from_unchanged(&out, seen) {
                 return Err(Error::ChangedMeanwhile);
             }
-            return Ok(Some(Ok(made)));
+            return Ok(Some(Ok(Blended {
+                dropped: vec![false; edges.len()],
+                holes: Vec::new(),
+                made,
+            })));
         }
     }
     // Neither order builds. Where a side alone is refused as too large, the rounds together
@@ -8492,7 +8510,11 @@ fn turned_over_in_turns(
     match in_turns_noting(body, turned, &[0, 1], &mut refused) {
         Ok(Some((out, made, _))) => {
             body.take_from(&out);
-            Ok(Some(made))
+            Ok(Some(Blended {
+                dropped: vec![false; edges.len()],
+                holes: Vec::new(),
+                made,
+            }))
         }
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => Err(e),
         Ok(None) | Err(_) => {
@@ -8791,10 +8813,9 @@ fn along_place(b: &Brep, e: EdgeId, i: usize) -> solidcore::Result<Option<usize>
 }
 
 /// The turns of [`crossing_in_turns`], [`turned_over_in_turns`] or
-/// [`sides_turned_over_in_turns`] in the order `sequence`, on a copy of `body`: the copy, what
-/// the turns report (the faces they made, by index in its face list, none for
-/// [`TurnBuild::Sides`], whose chamfers do not report them; the asked edges a round of the same
-/// turn took whole) and how often `body` had been opened to change when the copy
+/// [`sides_turned_over_in_turns`] in the order `sequence`, on a copy of `body`: the copy, the
+/// faces the turns made (by index in its face list; none for [`TurnBuild::Sides`], whose
+/// chamfers do not report them) and how often `body` had been opened to change when the copy
 /// was taken ([`Body::copy_counted`], for [`Body::take_from_unchanged`]), or `None` where an
 /// asked edge (or, for [`TurnBuild::Sides`], its first face) is not found again or a turn is
 /// refused.
@@ -8805,7 +8826,7 @@ fn in_turns(
     body: &Body,
     turned: Turned<'_>,
     sequence: &[usize],
-) -> Result<Option<(Body, Blended, u64)>> {
+) -> Result<Option<(Body, Vec<usize>, u64)>> {
     in_turns_noting(body, turned, sequence, &mut None)
 }
 
@@ -8818,7 +8839,7 @@ fn in_turns_noting(
     turned: Turned<'_>,
     sequence: &[usize],
     refused: &mut Option<TurnRefused>,
-) -> Result<Option<(Body, Blended, u64)>> {
+) -> Result<Option<(Body, Vec<usize>, u64)>> {
     let Turned {
         places,
         turn_of,
@@ -8833,7 +8854,6 @@ fn in_turns_noting(
     } = turned;
     let (out, seen) = body.copy_counted()?;
     let mut ends_of = Vec::new();
-    let mut dropped = vec![false; places.len()];
     with_body("blend_in_turns", &out, |_, b| {
         let native = b.edge_list().to_vec();
         for (i, place) in places.iter().enumerate() {
@@ -8875,8 +8895,6 @@ fn in_turns_noting(
         let found = with_body("blend_in_turns", &out, |k, b| {
             let (mut at, mut sizes, mut turns_for_at, mut along) =
                 (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-            // the asked edge each of `at` is a piece of (none for the caps' edges after them)
-            let mut of = Vec::new();
             let edges = b.edge_list().to_vec();
             for &i in &mine {
                 let mut left = false;
@@ -8927,7 +8945,6 @@ fn in_turns_noting(
                         }
                     }
                     at.push(place);
-                    of.push(i);
                     left = true;
                 }
                 if !left {
@@ -8962,9 +8979,9 @@ fn in_turns_noting(
                     }
                 }
             }
-            Ok(Ok(Some((at, of, sizes, turns_for_at, along))))
+            Ok(Ok(Some((at, sizes, turns_for_at, along))))
         })??;
-        let Some((at, of, sizes, turns_for_at, along)) = found else {
+        let Some((at, sizes, turns_for_at, along)) = found else {
             return Ok(None);
         };
         // past a strip's blends, an edge they cut back ends in the crease with them: its blend is
@@ -9034,19 +9051,7 @@ fn in_turns_noting(
                 if alone { InTurn::No } else { InTurn::Yes },
                 split,
             )
-            .map(|made| {
-                // an asked edge is dropped where a larger round of its turn took every piece of it
-                for &i in &mine {
-                    if let Some(flag) = dropped.get_mut(i) {
-                        *flag = of
-                            .iter()
-                            .zip(&made.dropped)
-                            .filter(|&(&o, _)| o == i)
-                            .all(|(_, &d)| d);
-                    }
-                }
-                made.made
-            }),
+            .map(|made| made.made),
         };
         let made = match turn {
             Ok(made) => made,
@@ -9110,12 +9115,7 @@ fn in_turns_noting(
         }
         Ok(Ok::<_, Error>(made))
     })??;
-    let blended = Blended {
-        dropped,
-        holes: Vec::new(),
-        made,
-    };
-    Ok(Some((out, blended, seen)))
+    Ok(Some((out, made, seen)))
 }
 
 /// The volume of `body` less the bars of its edges `at` (places in its own edge list) blended at
@@ -9275,7 +9275,11 @@ fn full_round_in_turns(
     match in_turns(body, turned, &[0, 1]) {
         Ok(Some((out, made, _))) => {
             body.take_from(&out);
-            Ok(Some(made))
+            Ok(Some(Blended {
+                dropped: vec![false; edges.len()],
+                holes: Vec::new(),
+                made,
+            }))
         }
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => Err(e),
         Ok(None) | Err(_) => Ok(None),
@@ -9382,7 +9386,7 @@ fn square_walls(
             if !body.take_from_unchanged(&out, seen) {
                 return Err(Error::ChangedMeanwhile);
             }
-            return Ok(Some(made));
+            return Ok(Some(blended(made)));
         }
     }
     Ok(None)
@@ -12676,7 +12680,7 @@ fn strips_then_the_rest(
             if !body.take_from_unchanged(&out, seen) {
                 return Err(Error::ChangedMeanwhile);
             }
-            Ok(Some(made.made))
+            Ok(Some(made))
         }
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => Err(e),
         // an edge the strips' chamfers took away or cut back: all from the part as it was
@@ -12700,8 +12704,8 @@ fn strips_then_the_rest(
 /// What the rounds of narrow strips' long edges alone make of a blend that asks for more edges
 /// ([`strips_without_their_ends`]).
 enum StripsAlone {
-    /// All of it, the other edges gone with the strips.
-    Built(Blended),
+    /// All of it, the other edges gone with the strips: the faces made.
+    Built(Vec<usize>),
     /// They leave some of what the round of an edge that ends a strip would take: the middle of
     /// that edge.
     LeavesOf(Option<[f64; 3]>),
