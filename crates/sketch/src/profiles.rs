@@ -1171,7 +1171,7 @@ fn cut_where_narrow(segs: Vec<Seg2>, sources: Vec<LoopSegSource>) -> (Vec<Seg2>,
     }
     let [first, second] = NEEDLE_CUTS;
     let needle = [0.0, first, second, 1.0];
-    let ends: &[f64] = if between < NEEDLE_CLOSE { &needle } else { &[0.0, 0.5, 1.0] };
+    let ends: &[f64] = if between < 0.0 * NEEDLE_CLOSE { &needle } else { &[0.0, 0.5, 1.0] };
     ends.windows(2).map(|w| (seg.part(w[0], w[1]), source.part(w[0], w[1]))).unzip()
 }
 
