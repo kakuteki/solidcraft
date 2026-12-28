@@ -634,11 +634,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
             {
                 ink.entry(*sketch).or_default().push(id.clone());
             }
-            // Names the sketch to open (#24824), once however much of it is picked.
-            Sel::ExternalSketchCurve { sketch, .. } | Sel::ExternalSketchPoint { sketch, .. } => match s.doc.feature(*sketch) {
-                Some(f) => skip(format!("the geometry is in sketch `{}`: edit `{}` to delete it", f.name, f.name)),
-                None => skip("edit the source sketch to delete its geometry".into()),
-            },
+            Sel::ExternalSketchCurve { .. } | Sel::ExternalSketchPoint { .. } => skip("edit the source sketch to delete its geometry".into()),
             Sel::Drawing { .. } => skip("a drawing's objects are deleted with the drawing open".into()),
         }
     }
