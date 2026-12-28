@@ -519,11 +519,8 @@ fn the_parts_of_a_split_and_the_pieces_of_a_join_are_renamed_one_at_a_time() {
     // Longer, the tip is larger than the part that kept the name: nobody changes names.
     run(&mut s, "timeline.edit", json!({"feature": "Block", "set": {"length": 20}}));
     let grown = |name: &str, volume: f64, at: [f64; 3]| (name.to_string(), (volume, at));
-    let want = Bodies::from([
-        grown("Body1", 2000.0, [10.0, 5.0, 5.0]),
-        grown("Stopper", 600.0, [23.0, 15.0, 5.0]),
-        grown("Tip", 1400.0, [33.0, 15.0, 5.0]),
-    ]);
+    let want =
+        Bodies::from([grown("Body1", 2000.0, [10.0, 5.0, 5.0]), grown("Stopper", 600.0, [23.0, 15.0, 5.0]), grown("Tip", 1400.0, [33.0, 15.0, 5.0])]);
     holds(&s, &want, "the tip made longer");
 
     // The bar is split first, 2 mm from its end, and the block joined to that offcut.
