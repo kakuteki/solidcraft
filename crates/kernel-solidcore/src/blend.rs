@@ -3091,7 +3091,7 @@ pub fn blend_edges(body: &Body, picks: &[Vec3]) -> Result<Vec<usize>> {
 /// continuity), an index as [`blend_edges`] gives it: the same edge, but a join of two faces that is
 /// only tangent counts as any other, so at its end it does not give way to a sharp edge as near.
 pub fn nearest_edges(body: &Body, picks: &[Vec3]) -> Result<Vec<usize>> {
-    crate::blend_smlib::nearest_edges(body, picks)
+    crate::blend_smlib::picked_edges(body, picks).map(|(edges, _)| edges)
 }
 
 /// The least cosine between the direction an edge runs in and the one sought for the two to run
