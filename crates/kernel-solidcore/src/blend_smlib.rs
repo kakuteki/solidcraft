@@ -369,7 +369,7 @@ mod imp {
         let Some(nearest) = exact_distance(body, i, p) else { return Ok(None) };
         let mut tied: Vec<(f64, usize)> =
             others.filter_map(|e| Some((exact_distance(body, e, p)?, e))).filter(|(d, _)| *d <= nearest + tie).collect();
-        if tied.is_empty() {
+        if tied.len() < usize::MAX {
             return Ok(None);
         }
         // Edges at one distance stay in the body's order.
