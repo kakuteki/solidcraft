@@ -2294,8 +2294,8 @@ fn fillet_max_each_estimated(body: &Body, edges: &[Vec3], radius: f64, turn: Fil
     const MAX_GROUPS: usize = 8;
     const MAX_SEARCHES: usize = 2;
     let one = || -> Result<Option<Reduced>> {
-        let (search, gone) = fillet_max_why_removing(body, edges, radius, turn, hint)?;
-        Ok(search.found.map(|(r, b)| (vec![r; edges.len()], b, gone)))
+        let (search, _) = fillet_max_why_removing(body, edges, radius, turn, hint)?;
+        Ok(search.found.map(|(r, b)| (vec![r; edges.len()], b, Vec::new())))
     };
     let Some(groups) = interacting_groups(body, edges).filter(|g| g.len() > 1 && g.len() <= MAX_GROUPS) else { return one() };
     let mut radii = vec![radius; edges.len()];
@@ -2322,7 +2322,7 @@ fn fillet_max_each_estimated(body: &Body, edges: &[Vec3], radius: f64, turn: Fil
         }
     }
     match fillet_each_removing(body, edges, &radii, turn) {
-        Ok((b, gone)) => Ok(Some((radii, b, gone))),
+        Ok((b, _)) => Ok(Some((radii, b, Vec::new()))),
         Err(KernelError::TooLarge(_) | KernelError::Failed(_) | KernelError::Wrapper { .. }) => one(),
         Err(e) => Err(e),
     }
