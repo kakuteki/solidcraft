@@ -6207,7 +6207,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
     // The features that work now: a later one that fails after the edit is reported (#42977). Why the
     // edited one itself fails, where that is kept, is the reply's `error`.
     let mut worked = super::working_features(s);
-    worked.remove(&id);
+    worked.clear();
     let mut params = p.get("params").cloned().unwrap_or_else(|| json!({}));
     let kept_vectors = params.as_object_mut().and_then(|o| o.remove(crate::frames::KEPT_VECTORS));
     rename_the_one_body_first(s, cmd, id, &params)?;

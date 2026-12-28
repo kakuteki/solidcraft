@@ -4547,7 +4547,7 @@ fn redefine_in_place(s: &mut Session, id: u64, p: &Value, cmd: &str, target: &Re
     let component = s.doc.feature(id).ok_or_else(|| bad(cmd, "sketch disappeared"))?.component;
     let index = s.doc.feature_index(id).ok_or_else(|| bad(cmd, "sketch disappeared"))?;
     let marker = s.doc.marker;
-    let worked = super::working_features(s);
+    let worked = std::collections::BTreeSet::new();
     let mut baseline = s.scratch();
     baseline.doc_mut().marker = Some(index + 1);
     baseline.refresh();
