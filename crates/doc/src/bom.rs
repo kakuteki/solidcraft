@@ -611,7 +611,8 @@ fn same_shape(a: &ModelBody, b: &ModelBody) -> bool {
             let size = a.iter().chain(&b).copied().fold(0.0, f64::max);
             a.iter().zip(&b).all(|(a, b)| (a - b).abs() <= SAME_SHAPE * size)
         }
-        (None, None) => true,
+        // The kernel gives a mesh none. For a solid, the measuring failed.
+        (None, None) => a.body.is_mesh() && b.body.is_mesh(),
         _ => false,
     }
 }
