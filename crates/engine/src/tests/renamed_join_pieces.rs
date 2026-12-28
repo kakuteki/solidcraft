@@ -489,3 +489,54 @@ fn a_sketch_on_a_piece_stays_on_it_when_either_body_is_renamed() {
         rename(&mut s, old, new, "sketch on the post");
     }
 }
+
+/// The bodies of `s` by volume, the smallest first.
+fn by_volume(s: &Session) -> Vec<(String, f64)> {
+    let mut all: Vec<(String, f64)> = shown(s).into_iter().map(|(name, (volume, _))| (name, volume)).collect();
+    all.sort_by(|a, b| a.1.total_cmp(&b.1));
+    all
+}
+
+/// #39553 with #40814: Split Body leaves the body's name on its largest part, a join stores the names of the pieces
+/// it leaves apart. Where both work on one body, each body still has one name that only its own rename changes.
+#[test]
+fn the_parts_of_a_split_and_the_pieces_of_a_join_are_renamed_one_at_a_time() {
+    let split = |s: &mut Session, body: &str, x: i32| {
+        run(s, "solid.split_body", json!({"body": body, "plane": {"origin": [x, 0, 0], "normal": [1, 0, 0]}, "name": "Split"}));
+    };
+    let sizes = |s: &Session| by_volume(s).iter().map(|(_, volume)| volume.round()).collect::<Vec<_>>();
+
+    // The block, a piece of the join, is split 2 mm from its end.
+    let mut s = Session::default();
+    bar_and_block(&mut s);
+    split(&mut s, "Body1 (1)", 26);
+    assert_eq!(sizes(&s), [200.0, 600.0, 2000.0]);
+    let names: Vec<String> = by_volume(&s).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names[1..], ["Body1 (1)", "Body1"]);
+    for (old, new) in [("Body1", "Rail"), ("Body1 (1)", "Stopper"), (names[0].as_str(), "Tip"), ("Rail", "Body1")] {
+        rename(&mut s, old, new, "a split piece");
+    }
+    // Longer, the tip is larger than the part that kept the name: nobody changes names.
+    run(&mut s, "timeline.edit", json!({"feature": "Block", "set": {"length": 20}}));
+    let grown = |name: &str, volume: f64, at: [f64; 3]| (name.to_string(), (volume, at));
+    let want = Bodies::from([
+        grown("Body1", 2000.0, [10.0, 5.0, 5.0]),
+        grown("Stopper", 600.0, [23.0, 15.0, 5.0]),
+        grown("Tip", 1400.0, [33.0, 15.0, 5.0]),
+    ]);
+    holds(&s, &want, "the tip made longer");
+
+    // The bar is split first, 2 mm from its end, and the block joined to that offcut.
+    let mut s = Session::default();
+    bar(&mut s);
+    split(&mut s, "Body1", 18);
+    let offcut = by_volume(&s).swap_remove(0).0;
+    assert_ne!(offcut, "Body1");
+    block(&mut s, &offcut, "Block", [20, 10, 0]);
+    assert_eq!(sizes(&s), [200.0, 800.0, 1800.0]);
+    let names: Vec<String> = by_volume(&s).into_iter().map(|(name, _)| name).collect();
+    assert_eq!((&names[0], names[2].as_str()), (&offcut, "Body1"));
+    for (old, new) in [("Body1", "Rail"), (offcut.as_str(), "Stub"), (names[1].as_str(), "Stopper"), ("Stub", "Body1")] {
+        rename(&mut s, old, new, "joined to an offcut");
+    }
+}
