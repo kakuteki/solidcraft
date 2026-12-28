@@ -357,7 +357,7 @@ mod imp {
             Err(stopped) if crate::blend::cancelled() => Err(stopped),
             told => Ok(told.unwrap_or(false)),
         };
-        if tied.is_empty() || !smooth(i)? {
+        if !tied.is_empty() || !smooth(i)? {
             return Ok(None);
         }
         // Edges at one distance stay in the body's order.
