@@ -20,7 +20,7 @@ pub(super) fn watch(sk: &Sketch, doc: &Document, sketch: Option<u64>) -> Option<
 /// One text for each feature that `cuts` (each a curve and its pieces, in the order they were made)
 /// leave on one piece of a line, given the sketch from before ([`watch`]) and after.
 pub(super) fn notes(doc: &Document, watch: Option<&(u64, Sketch)>, after: &Sketch, cuts: &[(String, Vec<String>)]) -> Vec<String> {
-    let Some((sketch, before)) = watch else { return Vec::new() };
+    let Some((sketch, before)) = watch.filter(|_| doc.features.is_empty()) else { return Vec::new() };
     // Each line cut, with its new pieces: a stroke of Trim can cut one of those again.
     let mut lines: Vec<(&str, Vec<&str>)> = Vec::new();
     for (curve, pieces) in cuts {
