@@ -732,7 +732,9 @@ fn paste_from_design(app: &mut SolveApp, copy: std::sync::Arc<solidcraft_engine:
             let path: Vec<u64> = path.as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
             crate::browser::close_placement(app, &path);
         }
-        app.set_status(format!("Pasted independent copies of the components copied in {design}"), false);
+        let mut notices = Vec::new();
+        add_notices(&mut notices, &out);
+        say_pasted(app, format!("Pasted independent copies of the components copied in {design}"), &notices);
         return true;
     }
     let made: Vec<&str> = out.get("bodies").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
@@ -817,11 +819,7 @@ fn paste_placements(app: &mut SolveApp, new_copy: bool, (active, base): (u64, Ve
         };
         // A paste that can't be done (into itself) has said why.
         let Ok(out) = out else { return false };
-        for notice in out["notices"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-            if !notices.iter().any(|n| n == notice) {
-                notices.push(notice.to_string());
-            }
-        }
+        add_notices(&mut notices, &out);
         if let Some(id) = out.get("occurrence").and_then(Value::as_u64) {
             let path: Vec<u64> = base.iter().copied().chain([id]).collect();
             // Pasted components arrive folded.
@@ -836,13 +834,23 @@ fn paste_placements(app: &mut SolveApp, new_copy: bool, (active, base): (u64, Ve
     }
     let _ = app.run("select.set", json!({ "items": made }));
     let how = if new_copy { "a new copy" } else { "a new instance" };
-    let done = format!("Pasted {how} of {}", names.join(", "));
-    if notices.is_empty() {
-        app.set_status(done, false);
-    } else {
-        app.set_status(format!("{done}. {}", notices.join("; ")), false);
-    }
+    say_pasted(app, format!("Pasted {how} of {}", names.join(", ")), &notices);
     true
+}
+
+/// Add what the reply `out` of a paste says was left behind, each once.
+fn add_notices(notices: &mut Vec<String>, out: &Value) {
+    for notice in out.get("notices").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+        if !notices.iter().any(|n| n == notice) {
+            notices.push(notice.to_string());
+        }
+    }
+}
+
+/// Say what was pasted (`done`) with what it left behind.
+fn say_pasted(app: &mut SolveApp, done: String, notices: &[String]) {
+    let said = if notices.is_empty() { done } else { format!("{done}. {}", notices.join("; ")) };
+    app.set_status(said, false);
 }
 
 /// Which of the window's Edit actions would do something now, for a menu bar that greys the rest.
