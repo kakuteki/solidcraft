@@ -4189,9 +4189,6 @@ fn resize(s: &mut Session, p: &Value) -> Result<Value> {
             "{start} delete what is built on the part's sketches: {names}. Delete that yourself or draw it on a sketch of its own first"
         ));
     }
-    if !refused.is_empty() {
-        return Err(bad(cmd, format!("{}, or keep the part as it is", refused.join(". "))));
-    }
     // A feature already failing is not the resize's to answer for (#28328).
     let failing: std::collections::HashSet<u64> = s.model.results.iter().filter(|r| r.error.is_some()).map(|r| r.id).collect();
     // Later features can use the body by name. Build its replacement at the original slot
