@@ -503,8 +503,11 @@ fn shown_points(c: &PointCloud, view: View, playing: impl Fn(usize) -> Option<[f
     if drawn.filters.is_empty() {
         return Vec::new();
     }
-    let filter = drawn.view_filter();
-    (0..drawn.len()).map(|i| drawn.world_point(i).is_some_and(|p| filter.keeps(i, p))).collect()
+    // As `point_filter` reads them: in double precision, not as the shader does.
+    let mut first = drawn.into_owned();
+    first.filters.truncate(solidcraft_viewport_gpu::view::FILTERS);
+    let filter = first.point_filter();
+    (0..first.len()).map(|i| first.world_point(i).is_some_and(|p| filter.keeps(i, p))).collect()
 }
 
 /// The measured point nearest `pointer` on screen, within [`PROBE_RADIUS`], among those `kept`
