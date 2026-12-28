@@ -793,35 +793,10 @@ fn cut_back(st: &ModelState, fr: &EndFrame, depth: f64) -> Result<(usize, ModelB
     Ok((i, mb.remade(crate::lineage::Traced::step(cut, &[&mb.traced(), &tool]))))
 }
 
-/// The lowest mark `EP-n` no Endplate Connector of `doc` has, and no body is called after: with a body
-/// `EP-2.3` about, the third plate of a type `EP-2` would have no name of its own.
+/// The lowest mark `EP-n` no Endplate Connector of `doc` has.
 pub fn next_mark(doc: &Document) -> String {
-    next_mark_beside(doc, &[])
-}
-
-/// [`next_mark`] for one of the connectors `ids`, whose own plates' names don't count.
-fn next_mark_beside(doc: &Document, ids: &[u64]) -> String {
-    let mut taken: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
-    for f in &doc.features {
-        let mut names: Vec<&String> = f.body_names.iter().chain(&f.kept_names).chain(&f.split_names).collect();
-        match &f.kind {
-            FeatureKind::FrameEndPlate { mark, .. } => {
-                taken.insert(mark);
-            }
-            FeatureKind::FrameMember { names: members, .. } => names.extend(members.values()),
-            _ => {}
-        }
-        if !ids.contains(&f.id) {
-            taken.extend(names.into_iter().filter_map(|name| mark_of_plate(name)));
-        }
-    }
-    (1u64..).map(|n| format!("EP-{n}")).find(|m| !taken.contains(m.as_str())).unwrap_or_default()
-}
-
-/// The mark in the name of an end's plate or face plate, `EP-1` in `EP-1.3` and `EP-1.3 FP`.
-fn mark_of_plate(name: &str) -> Option<&str> {
-    let (mark, number) = name.strip_suffix(" FP").unwrap_or(name).rsplit_once('.')?;
-    (!number.is_empty() && number.bytes().all(|c| c.is_ascii_digit())).then_some(mark)
+    let taken = |m: &str| doc.features.iter().any(|f| matches!(&f.kind, FeatureKind::FrameEndPlate { mark, .. } if mark == m));
+    (1u64..).map(|n| format!("EP-{n}")).find(|m| !taken(m)).unwrap_or_default()
 }
 
 /// Each Endplate Connector of `ids` (copies just pasted or cloned) whose mark another one has
@@ -833,7 +808,7 @@ pub fn fresh_marks(doc: &mut Document, ids: &[u64]) {
         if !shared {
             continue;
         }
-        let fresh = next_mark_beside(doc, ids);
+        let fresh = next_mark(doc);
         if let Some(FeatureKind::FrameEndPlate { mark, .. }) = doc.feature_mut(id).map(|f| &mut f.kind) {
             *mark = fresh;
         }
