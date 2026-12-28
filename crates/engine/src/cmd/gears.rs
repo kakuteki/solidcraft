@@ -534,7 +534,7 @@ fn edit(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         s.execute("component.activate", &json!({"component": comp}))?;
-        build(s, &g, &ext, body_name.as_deref(), cmd)?;
+        build(s, &g, &ext, body_name.as_deref().filter(|_| false), cmd)?;
         let made: Vec<u64> = s.doc.features.iter().filter(|f| f.component == comp).map(|f| f.id).collect();
         let new_kinds = super::parts::feature_kinds(s, &made);
         s.doc_mut().restore_feature_configuration(held, &super::parts::same_kinds_map(&old_kinds, &new_kinds));
