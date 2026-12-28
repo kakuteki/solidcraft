@@ -993,6 +993,29 @@ fn components_copied_in_another_design_paste_as_independent_copies() {
     assert_eq!(app.session.doc.components.len(), 1, "the original stays as it was");
 }
 
+/// So does a paste into another design: a datum on the face of a part that was not copied is named on the status line.
+#[test]
+fn a_paste_into_another_design_says_what_stayed_behind() {
+    let mut app = plain_app();
+    app.session.doc_mut().name = "Bracket".into();
+    let part = app.run("component.create", json!({"name":"Part"})).unwrap();
+    app.run("solid.box", json!({"length":2,"width":2,"height":2,"body_name":"Cube"})).unwrap();
+    app.run("component.activate", json!({"component": 0})).unwrap();
+    app.run("component.create", json!({"name":"Base"})).unwrap();
+    app.run("solid.box", json!({"length":2,"width":2,"height":2,"corner":[0,0,5],"body_name":"Plate"})).unwrap();
+    app.run("component.activate", json!({"component": 0})).unwrap();
+    let plane = app.run("annotation.plane.add", json!({"component": part["component"], "name": "Front", "on": {"view": "front"}})).unwrap();
+    let datum = json!({"plane": plane["plane"], "controls": {"face": [1, 1, 7]}, "at": [0, 0], "letters": "A"});
+    app.run("annotation.datum.add", datum).unwrap();
+    select(&mut app, json!({"type": "occurrence", "path": [part["occurrence"]]}));
+    assert!(super::copy(&mut app));
+    crate::documents::open_tab(&mut app, solidcraft_engine_app::session()).unwrap();
+    assert!(super::paste_as(&mut app, None, true));
+    let status = app.status.as_ref().expect("a status").0.clone();
+    assert!(status.starts_with("Pasted independent copies of the components copied in Bracket. "), "{status}");
+    assert!(status.contains("datum A on Front stays with the original"), "{status}");
+}
+
 /// Paste New leaves behind a joint to a part that was not copied: the status line says so (the
 /// command's reply did, and the window dropped it).
 #[test]
