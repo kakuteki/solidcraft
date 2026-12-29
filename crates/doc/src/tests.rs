@@ -2249,6 +2249,52 @@ fn a_combine_cut_that_takes_the_whole_target_says_so() {
     assert!(small && !half.contains("removes all of"), "{half:?}");
 }
 
+/// Features that work on named bodies or sketches alone are restored after a change to a body
+/// they do not name: a loft, a tapered extrude, a split by a plane, a vertex chamfer, a face
+/// moved by numbers and a bounding solid.
+#[test]
+fn a_change_to_another_body_restores_features_that_do_not_read_it() {
+    use serde_json::json;
+    let at = |z: f64| json!({"type": "offset", "base": {"type": "origin", "name": "XY"}, "distance": z.to_string()});
+    let plate = |x: &str, length: &str| json!({"type": "box", "corner": [x, "0", "0"], "length": length, "width": "10", "height": "10", "operation": "new_body"});
+    let mut doc = Document::new("reads");
+    doc.set_param("w", "10 mm", None, None).unwrap();
+    add_in(&mut doc, 0, "Edited", plate("-300", "w"));
+    for (name, x) in [("P", "0"), ("Q", "20"), ("R", "40"), ("S", "60")] {
+        add_in(&mut doc, 0, name, plate(x, "10"));
+    }
+    for f in &mut doc.features {
+        f.body_names = vec![f.name.clone()];
+    }
+    add_in(&mut doc, 0, "Split", json!({"type": "split", "body": "P", "plane": at(5.0)}));
+    add_in(&mut doc, 0, "Corner", json!({"type": "vertex_chamfer", "vertices": [[30, 10, 10]], "distance": "1", "body": "Q"}));
+    add_in(
+        &mut doc,
+        0,
+        "Lifted",
+        json!({"type": "transform_face", "face": [45, 5, 10], "body": "R", "translate": ["0", "0", "1"], "rotate_axis": [0, 0, 1], "angle": "0"}),
+    );
+    add_in(&mut doc, 0, "Bounds", json!({"type": "bounding_solid", "bodies": ["S"], "margin": "1"}));
+    let plane = |v: serde_json::Value| serde_json::from_value::<PlaneRef>(v).unwrap();
+    circle_extrude(&mut doc, 0, "Low", plane(at(0.0)), Vec2::new(100.0, 0.0), 5.0, "3", "new_body");
+    circle_extrude(&mut doc, 0, "High", plane(at(20.0)), Vec2::new(100.0, 0.0), 3.0, "3", "new_body");
+    let sketches: Vec<u64> = doc.features.iter().filter(|f| matches!(f.kind, FeatureKind::Sketch { .. })).map(|f| f.id).collect();
+    if let Some(FeatureKind::Extrude { extent, .. }) = doc.features.iter_mut().find(|f| f.name == "Low").map(|f| &mut f.kind) {
+        extent.taper = Some("5".into());
+    }
+    let sections: Vec<_> = sketches.iter().map(|s| json!({"sketch": s, "profiles": {"type": "all"}})).collect();
+    add_in(&mut doc, 0, "Loft", json!({"type": "loft", "sections": sections, "operation": "new_body"}));
+    let mut m = Model::new();
+    m.evaluate(&doc);
+    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results.iter().map(|r| (&r.name, &r.error)).collect::<Vec<_>>());
+    let all = m.last_recomputed;
+    assert_eq!(all, doc.features.len());
+    doc.set_param("w", "12 mm", None, None).unwrap();
+    m.evaluate(&doc);
+    assert_eq!((m.last_recomputed, m.last_restored), (1, all - 1), "only the edited box");
+    assert_eq!(summary(&m.state()), from_scratch(&doc));
+}
+
 /// A parameter that drives the first feature of the timeline, with the bodies after it each cut
 /// by a combine: only the first body and its cut are recomputed, every other cut is restored.
 #[test]
@@ -2849,6 +2895,179 @@ fn names_past_the_naming_limit_are_saved_as_they_are_worked_out() {
     no_errors(&m);
     let part = names(&m, "Part");
     assert!(part.0.iter().all(|n| n.starts_with("Part:face:")), "{part:?}");
+}
+
+/// A design saved while bodies with 400 features before them had their faces numbered gives its body
+/// names to the pieces it gave them to then, for a Split Body and for a cut, whether the body was
+/// made before the 400th feature or after it. It does once it is saved again too.
+#[test]
+fn pieces_split_past_the_naming_limit_keep_the_names_they_were_saved_with() {
+    use serde_json::json;
+    // A block with a groove along it and one wall lower than the other: cut across the walls it is
+    // the block's foot and two pieces of the walls. The second of the walls is the low one, or the first.
+    let block = |doc: &mut Document, name: &str, x: f64, low_first: bool| {
+        let low = if low_first { -1.0 } else { 29.0 };
+        for (i, (corner, size)) in
+            [([x, 0.0, 0.0], [40, 40, 40]), ([x - 1.0, 10.0, 10.0], [42, 20, 40]), ([x - 1.0, low, 25.0], [42, 12, 40])].into_iter().enumerate()
+        {
+            let operation = if i == 0 { "new_body" } else { "cut" };
+            let [l, w, h] = size.map(|v| v.to_string());
+            let step = format!("{name} {i}");
+            add_in(doc, 0, &step, json!({"type": "box", "corner": corner, "length": l, "width": w, "height": h, "operation": operation}));
+            let id = doc.find_feature(&step).unwrap().id;
+            let f = doc.feature_mut(id).unwrap();
+            if i == 0 { f.body_names = vec![name.into()] } else { f.participants = vec![name.into()] }
+        }
+    };
+    let split = |doc: &mut Document, name: &str| {
+        let plane = json!({"type": "custom", "plane": {"origin": [0, 0, 20], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}});
+        let step = format!("Split {name}");
+        add_in(doc, 0, &step, json!({"type": "split", "body": name, "plane": plane}));
+        let id = doc.find_feature(&step).unwrap().id;
+        doc.feature_mut(id).unwrap().name_kept_by = None;
+    };
+    let volume = |m: &Model, body: &str| m.state().body(body).and_then(crate::ModelBody::volume).unwrap().round();
+
+    let mut doc = Document::new("a long design");
+    block(&mut doc, "Early", 0.0, true);
+    for i in 0..crate::naming::MAX_DEPTH {
+        boxed(&mut doc, 0, &format!("Peg {i}"), 500.0 + 20.0 * i as f64, &[&format!("Peg {i}")]);
+    }
+    split(&mut doc, "Early");
+    block(&mut doc, "Late", 100.0, false);
+    split(&mut doc, "Late");
+    block(&mut doc, "Sawn", 200.0, false);
+    add_in(&mut doc, 0, "Saw", json!({"type": "box", "corner": [199, -1, 18], "length": "42", "width": "42", "height": "4", "operation": "cut"}));
+    let id = doc.find_feature("Saw").unwrap().id;
+    let saw = doc.feature_mut(id).unwrap();
+    (saw.participants, saw.name_kept_by) = (vec!["Sawn".into()], Some(Vec::new()));
+
+    let mut file: serde_json::Value = serde_json::from_str(&doc.to_json()).unwrap();
+    file["format"] = json!("solidcraft/103");
+    file.as_object_mut().unwrap().remove("format_pending");
+    let old = crate::format::read(&file.to_string()).unwrap();
+    let again = crate::format::read(&old.to_json()).unwrap();
+    assert_eq!(again.features, old.features);
+    for doc in [&old, &again] {
+        let mut m = Model::new();
+        m.evaluate(doc);
+        no_errors(&m);
+        // What 0.74.0 gives each name: the low wall, the high wall, and the high wall above the saw.
+        assert_eq!(["Early", "Late", "Sawn"].map(|name| volume(&m, name)), [2000.0, 8000.0, 7200.0]);
+    }
+
+    // Made now, the names are those of a short design.
+    let mut m = Model::new();
+    m.evaluate(&doc);
+    no_errors(&m);
+    assert_eq!(["Early", "Late", "Sawn"].map(|name| volume(&m, name)), [8000.0, 2000.0, 22400.0]);
+}
+
+/// A body moved into a component past 400 features and split there has its name on the piece 0.74.0
+/// gave it to, also when the design is evaluated again after an edit and when it is opened from its
+/// saved model: the moved body is then one kept from before, without the body it was moved from.
+#[test]
+fn a_moved_body_split_past_the_naming_limit_keeps_its_name_when_evaluated_again() {
+    // The block made before the 400 boxes or after them. What 0.74.0 gives the name: the low wall or
+    // the high one.
+    for (early, wall) in [(false, 8000.0), (true, 2000.0)] {
+        let what = format!("made early: {early}");
+        let (mut doc, peg, split) = moved_and_split(early);
+        let check = |m: &mut Model, doc: &Document, volume: f64, when: &str| {
+            m.evaluate(doc);
+            no_errors(m);
+            assert_eq!(m.state().bodies.iter().filter(|b| b.name.starts_with("Block")).count(), 3, "{what}, {when}");
+            assert_eq!(m.state().body("Block").and_then(crate::ModelBody::volume).unwrap().round(), volume, "{what}, {when}");
+        };
+        let mut m = Model::new();
+        check(&mut m, &doc, wall, "evaluated");
+        let saved = m.saved(&doc).unwrap();
+        let mut opened = Model::adopt(&doc, &saved).unwrap();
+        let mut opened_too = Model::adopt(&doc, &saved).unwrap();
+
+        // The split alone, half a millimetre up: the moved body is the one the saved model kept.
+        let raise = |doc: &mut Document| {
+            let FeatureKind::Split { plane: PlaneRef::Custom { plane }, .. } = &mut doc.feature_mut(split).unwrap().kind else { panic!() };
+            plane.origin.z += 0.5;
+        };
+        // Either wall is 40 x 10 mm there.
+        let raised = wall - 200.0;
+        let mut other = doc.clone();
+        raise(&mut other);
+        check(&mut opened_too, &other, raised, "opened, the split edited");
+
+        // A box that has nothing to do with the block, then the split.
+        let FeatureKind::Box { height, .. } = &mut doc.feature_mut(peg).unwrap().kind else { panic!() };
+        *height = "11".into();
+        check(&mut m, &doc, wall, "a box edited");
+        check(&mut opened, &doc, wall, "opened, a box edited");
+        raise(&mut doc);
+        for m in [&mut m, &mut opened] {
+            check(m, &doc, raised, "a box and the split edited");
+        }
+    }
+}
+
+/// A design as 0.74.0 saved it: 400 boxes, and a block with a groove along it and its second wall the
+/// lower one, moved up into a component and split across both walls there. Returned with one of the
+/// boxes and the split.
+fn moved_and_split(early: bool) -> (Document, u64, u64) {
+    use serde_json::json;
+    let block = |doc: &mut Document| {
+        for (i, (corner, size)) in [([0, 0, 0], [40, 40, 40]), ([-1, 10, 10], [42, 20, 40]), ([-1, 29, 25], [42, 12, 40])].into_iter().enumerate() {
+            let operation = if i == 0 { "new_body" } else { "cut" };
+            let [l, w, h] = size.map(|v| v.to_string());
+            let step = format!("Block {i}");
+            add_in(doc, 0, &step, json!({"type": "box", "corner": corner, "length": l, "width": w, "height": h, "operation": operation}));
+            let id = doc.find_feature(&step).unwrap().id;
+            let f = doc.feature_mut(id).unwrap();
+            if i == 0 { f.body_names = vec!["Block".into()] } else { f.participants = vec!["Block".into()] }
+        }
+    };
+    let mut doc = Document::new("a long design");
+    if early {
+        block(&mut doc);
+    }
+    for i in 0..crate::naming::MAX_DEPTH {
+        let name = format!("Peg {i}");
+        boxed(&mut doc, 0, &name, 500.0 + 20.0 * i as f64, &[&name]);
+    }
+    if !early {
+        block(&mut doc);
+    }
+    let part = doc.add_component(Some("Part"), 0).unwrap();
+    let mut up = crate::IDENTITY;
+    up[3][2] = 100.0;
+    add_in(&mut doc, part, "Transfer", json!({"type": "body_transfer", "bodies": ["Block"], "from": 0, "to": part, "transform": up}));
+    let plane = json!({"type": "custom", "plane": {"origin": [0, 0, 120], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}});
+    add_in(&mut doc, part, "Split", json!({"type": "split", "body": "Block", "plane": plane}));
+    let split = doc.find_feature("Split").unwrap().id;
+    doc.feature_mut(split).unwrap().name_kept_by = None;
+
+    let mut file: serde_json::Value = serde_json::from_str(&doc.to_json()).unwrap();
+    file["format"] = json!("solidcraft/103");
+    file.as_object_mut().unwrap().remove("format_pending");
+    let doc = crate::format::read(&file.to_string()).unwrap();
+    let peg = doc.find_feature("Peg 5").unwrap().id;
+    (doc, peg, split)
+}
+
+/// Only what can be past the limit is marked, and only in a design saved before.
+#[test]
+fn only_older_designs_past_the_naming_limit_read_numbers_for_their_pieces() {
+    let marked = |boxes: usize, format: &str| {
+        let mut doc = Document::new("boxes");
+        for i in 0..boxes {
+            boxed(&mut doc, 0, &format!("Peg {i}"), 20.0 * i as f64, &[]);
+        }
+        let mut file: serde_json::Value = serde_json::from_str(&doc.to_json()).unwrap();
+        file["format"] = format.into();
+        file.as_object_mut().unwrap().remove("format_pending");
+        crate::format::read(&file.to_string()).unwrap().features.iter().filter(|f| f.numbered_piece_order).count()
+    };
+    assert_eq!(marked(crate::naming::MAX_DEPTH - 1, "solidcraft/103"), 0);
+    assert_eq!(marked(crate::naming::MAX_DEPTH + 1, "solidcraft/103"), 2);
+    assert_eq!(marked(crate::naming::MAX_DEPTH + 1, "solidcraft/104"), 0);
 }
 
 /// splitmix64, so each run makes the same edits.
@@ -10964,6 +11183,10 @@ fn normal_rib_to_next_face_stops_at_shelled_rounded_cavity() {
             growth: None,
             normal: true,
             extend: false,
+            start_mode: Default::default(),
+            start_offset: None,
+            end_mode: Default::default(),
+            end_offset: None,
             whole_curves: true,
             symmetric: false,
             copies_keep_side: true,
@@ -11025,6 +11248,10 @@ fn normal_rib_to_next_face_stops_at_shelled_rounded_cavity() {
                 growth: None,
                 normal: true,
                 extend: false,
+                start_mode: Default::default(),
+                start_offset: None,
+                end_mode: Default::default(),
+                end_offset: None,
                 whole_curves: false,
                 symmetric: false,
                 copies_keep_side: true,
@@ -11063,6 +11290,10 @@ fn normal_rib_to_next_face_stops_at_shelled_rounded_cavity() {
                 growth: None,
                 normal: true,
                 extend: false,
+                start_mode: Default::default(),
+                start_offset: None,
+                end_mode: Default::default(),
+                end_offset: None,
                 whole_curves: true,
                 symmetric: false,
                 copies_keep_side: true,
@@ -11098,6 +11329,10 @@ fn normal_rib_to_next_face_stops_at_shelled_rounded_cavity() {
                 growth: None,
                 normal: true,
                 extend: false,
+                start_mode: Default::default(),
+                start_offset: None,
+                end_mode: Default::default(),
+                end_offset: None,
                 whole_curves: true,
                 symmetric: false,
                 copies_keep_side: true,
