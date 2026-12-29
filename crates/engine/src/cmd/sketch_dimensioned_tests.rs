@@ -721,6 +721,7 @@ fn a_size_on_a_drawing_sheet_that_defines_a_parameter_is_refused() {
     for (command, params) in [
         ("sketch.circle.center", json!({"center":[20,20],"radius":"r = 5"})),
         ("sketch.slot.center_to_center", json!({"p0":[20,20],"p1":[60,20],"width":"w = 5"})),
+        ("sketch.point", json!({"point":["x = 5", 20]})),
     ] {
         let e = s.execute(command, &params).unwrap_err().to_string();
         assert!(e.contains("cannot define source parameters"), "{command}: {e}");
