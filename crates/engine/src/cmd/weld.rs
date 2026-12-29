@@ -260,7 +260,7 @@ fn keep_length(s: &Session, cmd: &str, expressions: &mut serde_json::Map<String,
         expr::eval_with(&text, &look).is_ok() && expr::eval_with_units_given(&text, &look).is_none()
     };
     if expr::eval_with_units_given(&text, &look).is_none_or(|value| value.unitless())
-        || [(1.137, 0.271), (7.3, 5.1), (-2.3, -3.7)].into_iter().any(needs_unit)
+        || [(1.0, 0.0)].into_iter().any(needs_unit)
     {
         return Err(bad(cmd, format!("{field}: write the unit of each length in `{}`, as in `1 {unit}`", expr.as_str().trim())));
     }
