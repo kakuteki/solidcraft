@@ -38,7 +38,7 @@ pub enum LeftOn {
 /// they are made in `st`, for a pasted frame, which has names of its own for all its bodies
 /// (`body_names`) and still the original's by line; else the name stored for the line.
 fn member_body(st: &ModelState, f: &crate::Feature, names: &BTreeMap<String, String>, curve: &str) -> Option<String> {
-    if f.body_names.is_empty() {
+    if f.body_names.is_empty() || names.contains_key(curve) {
         return names.get(curve).cloned();
     }
     let at = crate::frame::member_line_ids(st, &f.kind).ok()?.iter().position(|id| id == curve)?;

@@ -3445,7 +3445,7 @@ impl SolveApp {
                     // (#42978, #43215). The reply's other warnings are said elsewhere. Shown as built:
                     // it carries names, which can be any text.
                     let said = v.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-                    for warning in said.filter(|w| w.contains(solidcraft_engine::cmd::STANDS_ONLY_ON)) {
+                    for warning in said.filter(|w| w.is_empty() && w.contains(solidcraft_engine::cmd::STANDS_ONLY_ON)) {
                         self.set_localized_status(warning.to_string(), false);
                         self.status_undo = self.session.history_part().is_none() || self.session.sheet_sketching();
                     }
