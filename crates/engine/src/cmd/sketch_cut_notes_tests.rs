@@ -109,6 +109,34 @@ fn a_break_names_the_frame_member_that_keeps_one_piece() {
     assert!(!said[0].contains("turn"), "{said:?}");
 }
 
+/// A pasted frame keeps the original's names by line and has its own by the members' order: the text
+/// names the body that got shorter, with the lines listed in another order than drawn and with
+/// every line.
+#[test]
+fn a_break_names_the_body_of_a_pasted_frame() {
+    for (lines, short) in [(json!({"lines": ["p2", "p1"]}), 0), (json!({}), 1)] {
+        let mut s = Session::default();
+        uprights(&mut s, "S");
+        frame(&mut s, "S", "Post frame", "Post", lines);
+        run(&mut s, "timeline.copy", json!({"features": ["S", "Post frame"]}));
+        run(&mut s, "timeline.paste", json!({}));
+        let copies = body_names(&s).split_off(2);
+        assert_eq!(copies.len(), 2, "{copies:?}");
+        let volumes = |s: &mut Session| -> Vec<f64> {
+            let m = run(s, "inspect.measure", json!({"bodies": copies}));
+            m["bodies"].as_array().unwrap().iter().map(|b| b["volume_mm3"].as_f64().unwrap()).collect()
+        };
+        let before = volumes(&mut s);
+        let reply = run(&mut s, "sketch.break", json!({"sketch": "S (2)", "curve": "p2", "points": [[200, 200]]}));
+        let said = warnings(&reply);
+        let want = format!("Frame Member `Post frame (2)`: `{}` stands only on `p2`, now 200 mm long (was 300 mm); ", copies[short]);
+        assert!(said.len() == 1 && said[0].starts_with(&want), "{said:?}, wanted {want}");
+        let after = volumes(&mut s);
+        let shorter: Vec<bool> = before.iter().zip(&after).map(|(was, now)| *now < was - 1.0).collect();
+        assert_eq!(shorter, [short == 0, short == 1], "{copies:?}: {before:?}, {after:?}");
+    }
+}
+
 /// A Trim in the middle of a line leaves a piece on each side of the gap; one at its end leaves one
 /// piece, which is what was asked for. A stroke of Trim says the same, also as a dry run.
 #[test]

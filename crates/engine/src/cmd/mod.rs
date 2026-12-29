@@ -512,6 +512,7 @@ mod sketch_construction;
 mod sketch_corner_freeform;
 mod sketch_create;
 mod sketch_cut_notes;
+pub use sketch_cut_notes::STANDS_ONLY_ON;
 mod sketch_group;
 mod sketch_helix;
 #[doc(hidden)]

@@ -212,9 +212,10 @@ pub(super) fn break_drawn(s: &mut Session, p: &Value, cmd: &str, wire: &str, at:
         x: solidcraft_doc::apply_vector(&inverse, world.x),
         y: solidcraft_doc::apply_vector(&inverse, world.y),
     };
+    let model = s.model.state();
     let ((pieces, notes), info) = edit(s, p, cmd, false, |sk, doc| {
         off_traces(doc, id, std::iter::once(wire), cmd)?;
-        let watch = cut_notes::watch(sk, doc, Some(id));
+        let watch = cut_notes::watch(sk, doc, &model, Some(id));
         let w = sk.wire_index(wire).and_then(|i| sk.wires.get(i)).ok_or_else(|| bad(cmd, format!("unknown curve `{wire}`")))?;
         let plane = if w.space == WireSpace::Component { component } else { world };
         let pieces = sk.break_drawn_wire_over(wire, &plane, at).map_err(|e| bad(cmd, e.to_string()))?;
@@ -244,9 +245,10 @@ fn wire_frame_for(s: &Session, id: u64, cmd: &str) -> Result<WireFrame> {
 pub(super) fn trim_drawn(s: &mut Session, p: &Value, cmd: &str, wire: &str, pick: WirePick) -> Result<(TrimOutcome, Value, Vec<String>)> {
     let id = sketch_store::target(s, p, cmd)?;
     let frame = wire_frame_for(s, id, cmd)?;
+    let model = s.model.state();
     let ((out, notes), info) = edit(s, p, cmd, false, |sk, doc| {
         off_traces(doc, id, std::iter::once(wire), cmd)?;
-        let watch = cut_notes::watch(sk, doc, Some(id));
+        let watch = cut_notes::watch(sk, doc, &model, Some(id));
         let mut notes = Vec::new();
         let outcome = sk.trim_drawn_wire(wire, &frame, pick).map_err(|e| bad(cmd, e.to_string()))?;
         let out = match outcome {

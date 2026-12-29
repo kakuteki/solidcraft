@@ -981,10 +981,10 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(done);
     }
     let sketch = if model_edit { Some(sketch_store::target(s, p, cmd)?) } else { None };
-    let (mut patterns, mut warnings) = (Vec::new(), Vec::new());
+    let (mut patterns, mut warnings, model) = (Vec::new(), Vec::new(), s.model.state());
     let (out, info) = edit(s, p, cmd, false, |sk, doc| {
         patterns.clone_from(&sk.patterns);
-        let pieces_watch = cut_notes::watch(sk, doc, sketch);
+        let pieces_watch = cut_notes::watch(sk, doc, &model, sketch);
         let ci = live_curve_arg(sk, p, cmd)?;
         let ci = detach_linked(sk, ci, cmd)?;
         let released = release_trim_offsets(sk, &mut TrimDoc::Edit(doc, sketch), ci, at, cmd)?;
@@ -1789,10 +1789,10 @@ fn trim_path_reply(s: &mut Session, p: &Value) -> Result<TrimPathResult> {
     }
     let model_edit = !s.sheet_sketching();
     let sketch = if model_edit { Some(sketch_store::target(s, p, cmd)?) } else { None };
-    let (mut patterns, mut warnings) = (Vec::new(), Vec::new());
+    let (mut patterns, mut warnings, model) = (Vec::new(), Vec::new(), s.model.state());
     let ((trimmed, removed, skipped), info) = edit(s, p, cmd, false, |sk, doc| {
         patterns.clone_from(&sk.patterns);
-        let pieces_watch = cut_notes::watch(sk, doc, sketch);
+        let pieces_watch = cut_notes::watch(sk, doc, &model, sketch);
         let watch = connector_watch(sk, doc, sketch);
         let mut cuts = Vec::new();
         let before_ids = curve_ids(sk);
@@ -1901,7 +1901,7 @@ fn trim_path_preview(s: &Session, p: &Value, path: &[Vec2]) -> Result<Option<Tri
         return Ok(None);
     }
     let preview = super::sketch::preview_edit(s, p, cmd, |sk, doc| {
-        let watch = cut_notes::watch(sk, doc, Some(id));
+        let watch = cut_notes::watch(sk, doc, &s.model.state(), Some(id));
         let mut cuts = Vec::new();
         let trims = trim_along(sk, &mut TrimDoc::Preview(doc), &mut cuts, path, cmd)?;
         let notes = cut_notes::notes(doc, watch.as_ref(), sk, &cuts);
@@ -1990,10 +1990,10 @@ fn break_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         );
     }
     let sketch = if model_edit { Some(sketch_store::target(s, p, cmd)?) } else { None };
-    let (mut patterns, mut warnings) = (Vec::new(), Vec::new());
+    let (mut patterns, mut warnings, model) = (Vec::new(), Vec::new(), s.model.state());
     let (out, info) = edit(s, p, cmd, false, |sk, doc| {
         patterns.clone_from(&sk.patterns);
-        let pieces_watch = cut_notes::watch(sk, doc, sketch);
+        let pieces_watch = cut_notes::watch(sk, doc, &model, sketch);
         let ci = live_curve_arg(sk, p, cmd)?;
         let ci = detach_linked(sk, ci, cmd)?;
         let watch = connector_watch(sk, doc, sketch);

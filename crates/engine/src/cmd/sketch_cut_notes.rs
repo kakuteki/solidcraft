@@ -3,24 +3,36 @@
 //! separate members and an edge flange or hem stay on the piece that keeps the line's id, and are
 //! shorter then.
 
+use std::sync::Arc;
+
 use cad_values::Seg2;
-use solidcraft_doc::{Document, FeatureKind, LeftOn, frame};
+use solidcraft_doc::{Document, FeatureKind, LeftOn, ModelState, frame};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::fit::trimmed_mm;
 use solidcraft_sketch::Sketch;
 
+/// What every text here says, for the window to find it in a reply.
+pub const STANDS_ONLY_ON: &str = "stands only on";
+
+/// The sketch, and the model, as they are before a cut.
+pub(super) struct Watch {
+    sketch: u64,
+    before: Sketch,
+    model: Arc<ModelState>,
+}
+
 /// The sketch as it is before a cut, where the design has a feature that a cut can leave on one
-/// piece.
-pub(super) fn watch(sk: &Sketch, doc: &Document, sketch: Option<u64>) -> Option<(u64, Sketch)> {
+/// piece. `model` is the session's.
+pub(super) fn watch(sk: &Sketch, doc: &Document, model: &Arc<ModelState>, sketch: Option<u64>) -> Option<Watch> {
     let sketch = sketch?;
     let stays = |kind: &FeatureKind| matches!(kind, FeatureKind::FrameMember { .. } | FeatureKind::SheetFlange { .. } | FeatureKind::SheetHem { .. });
-    doc.features.iter().any(|f| stays(&f.kind)).then(|| (sketch, sk.clone()))
+    doc.features.iter().any(|f| stays(&f.kind)).then(|| Watch { sketch, before: sk.clone(), model: model.clone() })
 }
 
 /// One text for each feature that `cuts` (each a curve and its pieces, in the order they were made)
 /// leave on one piece of a line, given the sketch from before ([`watch`]) and after.
-pub(super) fn notes(doc: &Document, watch: Option<&(u64, Sketch)>, after: &Sketch, cuts: &[(String, Vec<String>)]) -> Vec<String> {
-    let Some((sketch, before)) = watch else { return Vec::new() };
+pub(super) fn notes(doc: &Document, watch: Option<&Watch>, after: &Sketch, cuts: &[(String, Vec<String>)]) -> Vec<String> {
+    let Some(Watch { sketch, before, model }) = watch else { return Vec::new() };
     // Each line cut, with its new pieces: a stroke of Trim can cut one of those again.
     let mut lines: Vec<(&str, Vec<&str>)> = Vec::new();
     for (curve, pieces) in cuts {
@@ -43,19 +55,19 @@ pub(super) fn notes(doc: &Document, watch: Option<&(u64, Sketch)>, after: &Sketc
             _ => format!("`{line}`, now one piece of the line it was"),
         };
         let others = rest.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join(", ");
-        for (feature, left) in doc.left_on_one_piece(*sketch, line) {
+        for (feature, left) in doc.left_on_one_piece(model, *sketch, line) {
             let member = |body: Option<String>| body.map_or_else(|| "its member there".to_string(), |b| format!("`{b}`"));
             out.push(match left {
                 LeftOn::ListedLine { body } => {
-                    format!("Frame Member `{feature}`: {} stands only on {piece}; it has no member on {others}", member(body))
+                    format!("Frame Member `{feature}`: {} {STANDS_ONLY_ON} {piece}; it has no member on {others}", member(body))
                 }
                 LeftOn::EveryLine { body, turned } if takes(before, line) => {
                     let (member, new) = (member(body), if rest.len() == 1 { "a new member stands" } else { "new members stand" });
                     let turn = if turned { format!(", without the turn of {member}") } else { String::new() };
-                    format!("Frame Member `{feature}`: {member} stands only on {piece}; {new} on {others}{turn}")
+                    format!("Frame Member `{feature}`: {member} {STANDS_ONLY_ON} {piece}; {new} on {others}{turn}")
                 }
                 LeftOn::EveryLine { .. } => continue,
-                LeftOn::SheetSide => format!("`{feature}` stands only on the side drawn by {piece}; it does not run along {others}"),
+                LeftOn::SheetSide => format!("`{feature}` {STANDS_ONLY_ON} the side drawn by {piece}; it does not run along {others}"),
             });
         }
     }

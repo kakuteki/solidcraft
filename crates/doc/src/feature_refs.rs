@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use crate::walk::Walk;
-use crate::{BodyName, Document, FeatureId, FeatureKind, FeatureName, PathEntry, PatternKind, SketchId, SweepRail};
+use crate::{BodyName, Document, FeatureId, FeatureKind, FeatureName, ModelState, PathEntry, PatternKind, SketchId, SweepRail};
 
 /// A reference a feature holds: `S` is `&SketchId` or `&mut SketchId`, and so on. `Feature`
 /// carries a feature id (pattern and mirror seeds, construction planes, axes and points);
@@ -34,13 +34,24 @@ pub enum LeftOn {
     SheetSide,
 }
 
+/// The body name of Frame Member `f`'s member on the line `curve`: by its place among the members, as
+/// they are made in `st`, for a pasted frame, which has names of its own for all its bodies
+/// (`body_names`) and still the original's by line; else the name stored for the line.
+fn member_body(st: &ModelState, f: &crate::Feature, names: &BTreeMap<String, String>, curve: &str) -> Option<String> {
+    if f.body_names.is_empty() {
+        return names.get(curve).cloned();
+    }
+    let at = crate::frame::member_line_ids(st, &f.kind).ok()?.iter().position(|id| id == curve)?;
+    f.body_names.get(at).filter(|name| !name.trim().is_empty()).cloned()
+}
+
 impl Document {
     /// The features, by name, that a cut of the line `curve` of sketch `sketch` in several pieces
     /// leaves on the one that keeps its id, where [`Self::follow_split_curve`] gives the pieces to
     /// others. A flange with a profile of its own is left out: it need not run along the whole side.
     /// So is one whose edge isn't named by the line, as on a sheet recognized in a solid, where the
-    /// pieces stay one side.
-    pub fn left_on_one_piece(&self, sketch: u64, curve: &str) -> Vec<(String, LeftOn)> {
+    /// pieces stay one side. `st` is the model with the sketch as it is before the cut.
+    pub fn left_on_one_piece(&self, st: &ModelState, sketch: u64, curve: &str) -> Vec<(String, LeftOn)> {
         let active = || self.features.iter().filter(|f| !f.suppressed);
         let sides: Vec<String> = active()
             .filter(|f| matches!(&f.kind, FeatureKind::SheetBase { sketch: s, .. } if s.0 == sketch))
@@ -53,7 +64,7 @@ impl Document {
         let left = |f: &crate::Feature| match &f.kind {
             FeatureKind::FrameMember { path_sketch: Some(s), continuous: false, names, turns, .. } if s.0 == sketch => {
                 let groups = crate::frame::member_groups(&f.kind);
-                let body = names.get(curve).cloned();
+                let body = member_body(st, f, names, curve);
                 if groups.iter().any(|g| g.lines.iter().any(|l| l == curve)) {
                     Some(LeftOn::ListedLine { body })
                 } else if groups.iter().all(|g| g.lines.is_empty()) {
