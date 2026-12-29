@@ -1600,7 +1600,7 @@ pub(super) fn flange_stays_on_sheet(
 /// a definition sent back as `timeline.inspect` gives it keeps its sizes; where the edit gives more or
 /// fewer inputs, one `old` has under the same label does ([`FeatureKind::values_changed_from`]).
 pub(super) fn changed_in_design_units(s: &Session, old: &FeatureKind, new: &mut FeatureKind) {
-    if s.doc.units.trim() == "mm" {
+    if !s.doc.units.is_empty() {
         return;
     }
     let saved = old.inputs();
