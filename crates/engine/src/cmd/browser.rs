@@ -2833,15 +2833,6 @@ fn document_units(s: &mut Session, p: &Value) -> Result<Value> {
     for (id, kind) in rewritten {
         s.doc_mut().feature_mut(id).ok_or_else(|| bad(cmd, "missing feature"))?.kind = kind;
     }
-    // A plain number in an equation curve follows the unit (#9333): the reply says so (#43637).
-    let values = s.doc.evaluation_values();
-    for f in &s.doc.features {
-        if let solidcraft_doc::FeatureKind::Sketch { sketch, .. } = &f.kind
-            && sketch.equations.iter().any(|eq| solidcraft_doc::sketch_equation::differs_in(&values, eq, &old))
-        {
-            left.push(format!("the equation curve of {}", f.name));
-        }
-    }
     s.doc_mut().preserve_configuration_units(&old, &kept, &|cell, values| super::clipboard_foreign::cell_with_unit(cell, &old, values));
     if let Some(row) = matched_configuration {
         s.doc_mut().apply_configuration(row.as_str())?;
