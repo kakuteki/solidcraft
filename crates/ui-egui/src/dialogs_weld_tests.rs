@@ -1654,3 +1654,56 @@ fn a_built_weld_s_bead_is_drawn_in_the_viewport_but_is_not_a_body() {
     h.app.run("weld.delete", json!({"id": id})).unwrap();
     assert_eq!(drawn(&h), parts, "weld.delete takes it out too");
 }
+
+/// Throwaway, for #43694's pull request: what the panel makes of `1/4` in an inch design, seen in the 3D
+/// view, and what it sends for an intermittent length and for a size box left empty. No window is opened.
+#[test]
+fn picture_43694() {
+    crate::gpu::install_cpu_picture_renderer();
+    let mut h = crate::scenario::Harness::new();
+    h.app.home.open = false;
+    let picks = tee(&mut h.app, 0);
+    h.app.run("document.units", json!({"units": "in"})).unwrap();
+    let asked = |app: &SolveApp, set: &dyn Fn(&mut WeldPanelState)| {
+        let mut d = Dialog::for_command(app, "weld.create").unwrap();
+        d.inputs[0].items = picks.clone();
+        let Kind::Weld(state) = &mut d.kind else { panic!("the weld panel") };
+        set(&mut state.panel);
+        request(&d).unwrap()
+    };
+    let told = |app: &SolveApp, what: &str, p: &Value| {
+        let read = app.session.weld_settings(p).map(|s| (s.size, s.spans));
+        println!("PROBE {what}: sends size {} spans {}; read as {read:?}", p["size"], p["spans"]);
+    };
+    let empty = asked(&h.app, &|p| {
+        p.size_by_leg = false;
+        p.size.a = String::new();
+        p.size.z = String::new();
+    });
+    told(&h.app, "empty size box", &empty);
+    for length in ["0.25", "1/4"] {
+        let row = asked(&h.app, &|p| {
+            p.spans = true;
+            p.span_count = "3".into();
+            p.span_length = length.into();
+            p.span_gap = "1/4".into();
+        });
+        told(&h.app, &format!("length {length}, gap 1/4"), &row);
+    }
+    let quarter = asked(&h.app, &|p| {
+        p.size_by_leg = true;
+        p.size.a = String::new();
+        p.size.z = "1/4".into();
+    });
+    told(&h.app, "leg 1/4", &quarter);
+    h.app.run("weld.create", quarter).unwrap();
+    let leg = h.app.session.doc.welds[0].settings.size["z"];
+    h.call("ui.view", json!({"view": "iso"}));
+    h.app.fit_view();
+    h.frames(20);
+    let dir = std::path::Path::new("C:/work/sclogs/g43694");
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(if leg > 1.0 { "after.png" } else { "before.png" });
+    std::fs::write(&path, crate::control::view_png(&h.app, 1000, 700).unwrap()).unwrap();
+    println!("PROBE leg {leg} mm, picture {}", path.display());
+}
