@@ -1195,6 +1195,57 @@ fn a_rectangular_patterns_lengths_are_in_the_designs_unit() {
     assert_eq!(s.doc.to_json(), before);
 }
 
+/// #NNN: in an inch design a spacing typed as `gap = 0.25 in`, with nothing for the second direction,
+/// was refused: "`gap` is defined twice with different values". It defines `gap` once, in the design's
+/// unit, and both spacings follow it.
+#[test]
+fn a_spacing_that_defines_a_parameter_does_so_once_in_an_inch_design() {
+    let gap = |s: &Session| s.doc.param("gap").map(|p| (p.expr.clone(), p.unit.clone())).unwrap();
+    let is = |expr: &str, unit: &str| (expr.to_string(), unit.to_string());
+    let follows = |s: &mut Session, what: &str| {
+        run(s, "sketch.finish", json!({}));
+        let (mut s, at) = opened(s);
+        assert_at(&at, &[[6.35, 0.0]], what);
+        run(&mut s, "parameters.change", json!({"name":"gap","expression":"0.5 in"}));
+        assert_at(&opened(&s).1, &[[12.7, 0.0]], &format!("{what}, gap at 0.5 in"));
+        s
+    };
+    for (text, expr) in [("gap = 0.25 in", "0.25 in"), ("gap = 0.25", "0.25 in"), ("gap = 1/4", "(1/4) * 1 in"), ("gap = p / 4", "p / 4")] {
+        let mut s = inch_seed();
+        let undo = s.undo.len();
+        run(&mut s, "sketch.pattern.rectangular", json!({"entities":["seed"],"count":2,"spacing":text}));
+        assert_eq!((gap(&s), s.undo.len()), (is(expr, "in"), undo + 1), "{text}");
+        let mut s = follows(&mut s, text);
+        // The second direction takes the first one's spacing, also when it gets its copies later.
+        run(&mut s, "sketch.edit", json!({"sketch":"Sketch1"}));
+        let id = sketch(&s).patterns[0].id.clone();
+        run(&mut s, "sketch.pattern.rectangular", json!({"pattern":id,"count":1,"count2":2,"dir2":[0,1]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "parameters.change", json!({"name":"gap","expression":"1 in"}));
+        assert_at(&opened(&s).1, &[[0.0, 25.4]], &format!("{text}, the second direction"));
+    }
+    // On an edit, and for one text in both directions.
+    let mut s = inch_seed();
+    run(&mut s, "sketch.pattern.rectangular", json!({"entities":["seed"],"count":2,"spacing":"9 mm"}));
+    let id = sketch(&s).patterns[0].id.clone();
+    run(&mut s, "sketch.pattern.rectangular", json!({"pattern":id,"spacing":"gap = 0.25"}));
+    assert_eq!(gap(&s), is("0.25 in", "in"));
+    follows(&mut s, "an edit");
+    let mut s = inch_seed();
+    let both = json!({"entities":["seed"],"count":2,"spacing":"gap = 0.25","count2":2,"spacing2":"gap = 0.25","dir2":[0,1]});
+    run(&mut s, "sketch.pattern.rectangular", both);
+    assert_eq!(gap(&s), is("0.25 in", "in"));
+    // Two values for one name are still refused, and a millimetre design is as before.
+    let mut s = inch_seed();
+    let two = json!({"entities":["seed"],"count":2,"spacing":"gap = 0.25","count2":2,"spacing2":"gap = 0.5","dir2":[0,1]});
+    let e = s.execute("sketch.pattern.rectangular", &two).unwrap_err().to_string();
+    assert!(e.contains("defined twice with different values"), "{e}");
+    let mut s = new_sketch();
+    run(&mut s, "sketch.circle.center", json!({"id":"seed","center":[0,0],"radius":1}));
+    run(&mut s, "sketch.pattern.rectangular", json!({"entities":["seed"],"count":2,"spacing":"gap = 5"}));
+    assert_eq!(gap(&s), is("5", "mm"));
+}
+
 /// #44106: a circular pattern has no lengths: its count and angle are read as before.
 #[test]
 fn a_circular_patterns_count_and_angle_take_no_unit_in_an_inch_design() {

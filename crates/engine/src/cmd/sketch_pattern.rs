@@ -529,9 +529,12 @@ fn spacing_dimensions(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, index
             continue;
         }
         let expression = expressions.remove(key).unwrap_or_else(|| doc.design_length(value).1);
+        // A spacing typed as `gap = 5` defines `gap` in the unit of the parameter it is in. The pattern
+        // can hold the same text for a second direction with no copies, where it is in the design's.
+        let named = solidcraft_doc::expr::definition(&expression).map(|_| solidcraft_doc::expr::length_unit_or_mm(&doc.units).to_string());
         match existing {
             None => {
-                let param = doc.new_model_param(&expression, "mm").map_err(|e| bad(cmd, format!("{key}: {e}")))?;
+                let param = doc.new_model_param(&expression, named.as_deref().unwrap_or("mm")).map_err(|e| bad(cmd, format!("{key}: {e}")))?;
                 every.push(sk.add_constraint(ConstraintKind::PatternSpacing { pattern: pattern.id.clone(), second, value }, Some(param))?);
             }
             Some(c) => {
@@ -544,7 +547,7 @@ fn spacing_dimensions(sk: &mut Sketch, doc: &mut solidcraft_doc::Document, index
                         }
                         return Err(bad(cmd, format!("other constraints set the {key}: make {} driving to give it", c.id)));
                     };
-                    doc.change_param(param, &expression, None, None).map_err(|e| bad(cmd, format!("{key}: {e}")))?;
+                    doc.change_param(param, &expression, named.as_deref(), None).map_err(|e| bad(cmd, format!("{key}: {e}")))?;
                     if let Some(slot) = sk.constraints.iter_mut().find(|k| k.id == c.id) {
                         slot.kind.set_value(value);
                     }
