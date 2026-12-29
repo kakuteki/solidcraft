@@ -174,8 +174,12 @@ const NO_LENGTH_MM: f64 = 1e-4;
 /// unless it would read 0 there. Then as many as show its first significant digit, up to `most`, as a
 /// hole callout does: 4 mm in metres at 2 reads `0.004`, never `0.00` (#43636).
 fn places_shown(mm: f64, units: &str, decimals: u8, most: u8) -> u8 {
-    let _ = (mm, units, most);
-    decimals
+    let (scale, unit) = unit_scale(units);
+    let reads_zero = || format_value(mm, expr::Kind::Length, unit, decimals, &NumberFormat::default()).is_ok_and(|shown| shown.value == 0.0);
+    if decimals < u8::MAX || mm.abs() <= NO_LENGTH_MM || !reads_zero() {
+        return decimals;
+    }
+    display_units::first_digit_decimals(mm * scale, decimals, most).unwrap_or(decimals)
 }
 
 /// The decimals beside which the tolerance of a length of `mm` is written: its own as shown
