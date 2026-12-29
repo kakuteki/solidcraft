@@ -177,7 +177,8 @@ const NO_LENGTH_MM: f64 = 1e-4;
 /// thousandth of a millimetre in metres reads 0.
 fn places_shown(mm: f64, units: &str, decimals: u8, most: u8, number: &NumberFormat) -> u8 {
     let (scale, unit) = unit_scale(units);
-    let reads_zero = || format_value(mm, expr::Kind::Length, unit, decimals, number).is_ok_and(|shown| shown.value == 0.0);
+    let _ = number;
+    let reads_zero = || format_value(mm, expr::Kind::Length, unit, decimals, &NumberFormat { ..NumberFormat::default() }).is_ok_and(|shown| shown.value == 0.0);
     if mm.abs() <= NO_LENGTH_MM || !reads_zero() {
         return decimals;
     }
