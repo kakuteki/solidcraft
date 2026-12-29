@@ -1586,13 +1586,25 @@ fn point_number_in(
             Ok((x, None))
         }
         Value::String(e) if !e.trim().is_empty() && e.len() <= 4096 => {
+            // A coordinate typed as `x = 5 mm` defines the parameter `x` (#4071), which can't read a
+            // point's coordinate. A drawing sheet defines no parameters of the design.
+            let defines = solidcraft_doc::expr::definition(e.trim());
+            if defines.is_some() && paper {
+                return Err(bad(cmd, format!("{key}: a sheet sketch cannot define source parameters; give the coordinate alone")));
+            }
+            if let Some((name, rhs)) = defines
+                && !solidcraft_doc::expr::point_members(rhs).is_empty()
+            {
+                return Err(bad(cmd, format!("{key}: a parameter cannot read a point's coordinate; give `{rhs}` without `{name} =`")));
+            }
             let e = if paper { e.trim().to_string() } else { doc.with_design_unit(e.trim(), Kind::Length) };
             match crate::cmd::features::typed(&e).and_then(|()| doc.eval_point_expr(sk, &e)) {
                 Ok(x) => {
                     let x = crate::params::finite(x).ok_or_else(|| bad(cmd, must))?;
-                    // The expression is kept when it names a parameter or a point, so the point
-                    // follows them.
-                    let follows = !solidcraft_doc::expr::references(&e).is_empty() || !solidcraft_doc::expr::point_members(&e).is_empty();
+                    // The expression is kept when it names a parameter or a point, or defines a
+                    // parameter, so the point follows them.
+                    let follows =
+                        defines.is_some() || !solidcraft_doc::expr::references(&e).is_empty() || !solidcraft_doc::expr::point_members(&e).is_empty();
                     Ok((x, follows.then_some(e)))
                 }
                 // Say what is wrong with it (an unknown parameter, a length where an angle goes).
