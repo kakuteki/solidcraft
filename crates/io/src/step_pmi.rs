@@ -589,12 +589,12 @@ pub(crate) fn step_pmi(annotations: &Annotations, sketches: &[SketchPmi], units:
 mod tests {
     use super::*;
 
-    /// A box from the origin to (10, 5, -5), whose edge along x is at y = 0, z = 0; the corner `at` of a box of its
+    /// A box from (0, 0, -5) to (10, 5, 0), whose edge along x is at y = 0, z = 0; the corner `at` of a box of its
     /// own, whose tolerance is `loose`; and a pin of radius 1 about the z line through (`x`, `y`).
     fn bodies(at: Vec3, loose: Option<f64>, [x, y]: [f64; 2]) -> [ModelBody; 3] {
         let size = Vec3::new(10.0, 5.0, 5.0);
-        let base = solidcraft_kernel::box_solid(Vec3::new(0.0, 0.0, -5.0), size).unwrap();
-        let mut beside = solidcraft_kernel::box_solid(at, size).unwrap();
+        let base = solidcraft_kernel::box_solid(Vec3::new(0.0, 0.0, -5.0), Vec3::new(10.0, 5.0, 0.0)).unwrap();
+        let mut beside = solidcraft_kernel::box_solid(at, at + size).unwrap();
         if let Some(loose) = loose {
             let mut record = beside.try_record().unwrap().clone();
             record.vertices.iter_mut().find(|v| v.point == <[f64; 3]>::from(at)).unwrap().tolerance = loose;

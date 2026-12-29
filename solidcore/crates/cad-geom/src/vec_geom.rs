@@ -288,6 +288,32 @@ pub fn line_point_distance(line_point: Vec3, line_dir: Vec3, point: Vec3) -> f64
     foot.distance(point)
 }
 
+/// The least distance between the line through `line_point` along `line_dir` (not necessarily a
+/// unit vector) and the segment from `a` to `b`: where the two come closest past an end of the
+/// segment, that end's distance from the line. A direction whose squared length is below `1e-24`
+/// is no direction, and the line is its start. Numbers that are not finite give a distance that
+/// is not finite.
+#[must_use]
+pub fn line_segment_distance(line_point: Vec3, line_dir: Vec3, a: Vec3, b: Vec3) -> f64 {
+    let along = line_dir.dot(line_dir);
+    // Seen along the line, which is a point there and the segment one that may be shorter.
+    let seen = |v: Vec3| {
+        if along < NO_DIRECTION_SQ {
+            v
+        } else {
+            v - line_dir * (v.dot(line_dir) / along)
+        }
+    };
+    let (from, run) = (seen(a - line_point), seen(b - a));
+    let run_sq = run.dot(run);
+    let t = if run_sq < NO_DIRECTION_SQ {
+        0.0
+    } else {
+        (-from.dot(run) / run_sq).clamp(0.0, 1.0)
+    };
+    (from + run * t).len()
+}
+
 /// The point of the line through `through` along `axis` nearest the line of the ray from
 /// `origin` along `direction`, no farther than `reach` from `through`: where a pointer's ray
 /// through the view crosses an axis line drawn through a point. `axis` and `direction` need not
@@ -581,6 +607,23 @@ pub fn run_along(start: Vec3, end: Vec3, points: &[Vec3]) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Z line and segments of the plane z = 7 and across it: one that passes the line at 4,
+    /// one that stops before it, one that runs along it, and one that crosses it.
+    #[test]
+    fn a_line_and_a_segment_are_as_far_apart_as_their_nearest_points() {
+        let v = Vec3::new;
+        let gap = |dir, a, b| line_segment_distance(Vec3::ZERO, dir, a, b);
+        assert_eq!(gap(Vec3::Z, v(-5., 4., 7.), v(5., 4., 7.)), 4.0);
+        assert_eq!(gap(v(0., 0., -3.), v(-5., 4., 7.), v(5., 4., 9.)), 4.0);
+        assert_eq!(gap(Vec3::Z, v(3., 4., 7.), v(9., 4., 7.)), 5.0);
+        assert_eq!(gap(Vec3::Z, v(9., 4., 7.), v(3., 4., 7.)), 5.0);
+        assert_eq!(gap(Vec3::Z, v(3., 4., 0.), v(3., 4., 9.)), 5.0);
+        assert_eq!(gap(Vec3::Z, v(-1., 0., 1.), v(1., 0., 2.)), 0.0);
+        // No direction: the distance of the line's start from the segment.
+        assert_eq!(gap(Vec3::ZERO, v(3., 4., 0.), v(3., 4., 9.)), 5.0);
+        assert!(gap(Vec3::Z, v(f64::NAN, 0., 0.), v(1., 0., 0.)).is_nan());
+    }
 
     /// The Z line through (1, 2, 3), seen by a ray along -Y from (5, 10, 7): the nearest point
     /// of the line is level with the ray, (1, 2, 7). Held to a reach of 2 it stops at (1, 2, 5).
