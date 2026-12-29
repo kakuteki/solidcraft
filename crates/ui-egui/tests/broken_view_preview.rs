@@ -1,127 +1,67 @@
-//! Review evidence from the actual developer UI, without taking over the desktop.
+//! Not for a pull request: the Drawing workspace with the pointer on an edge in a detail of a flat
+//! pattern view, as a picture. No window is opened: the CPU draws it.
 #[allow(dead_code)]
 #[path = "support/raster.rs"]
 mod raster;
 
-use solidcraft_theme as theme;
-use solidcraft_ui_egui::{
-    broken_view_preview::BreakPreview,
-    scenario::Harness,
-    ui_kit::{Container, Surface},
-};
+use serde_json::json;
+use solidcraft_ui_egui::scenario::{Harness, rect_of};
 use std::collections::HashMap;
 
-/// Capture the actual Drawing workspace with the same rail before and after the edit.
-/// Run explicitly for PR evidence. The workspace interaction tests exercise the clicks in CI.
 #[test]
-#[ignore = "renders full Drawing workspace images for review"]
-fn render_saved_broken_view_on_sheet() {
-    use serde_json::json;
+fn picture_of_an_edge_under_the_pointer_in_a_flats_detail() {
     let mut h = Harness::new();
     h.app.preferences.workspace_follows_view = false;
     h.app.home.open = false;
-    h.app.run("solid.box", json!({"length":200,"width":12,"height":24,"body_name":"Rail"})).unwrap();
-    for x in [24, 94, 176] {
-        h.app.run("solid.cylinder", json!({"radius":5,"height":16,"base":[x,-2,12],"axis":"Y","operation":"cut","targets":["Rail"]})).unwrap();
+    let rule = json!({"name": "T2", "thickness": "2 mm", "k_factor": 0.5, "bend_radius": "1 mm", "gap": "0.5 mm", "active": true});
+    for (command, params) in [
+        ("sheet.manage_rules", rule),
+        ("sketch.create", json!({"plane": "XY", "name": "Base"})),
+        ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [100, 60]})),
+        ("sketch.circle.center", json!({"center": [10, 48], "radius": 4})),
+        ("sketch.finish", json!({})),
+        ("sheet.flange", json!({"sketch": "Base", "body_name": "Plate"})),
+        ("sheet.flange", json!({"edges": [[50, 0, 2]], "height": 20})),
+    ] {
+        h.app.run(command, params).unwrap();
     }
     solidcraft_ui_egui::workspace::enter(&mut h.app, "drawing").unwrap();
-    h.app.run("drawing.create", json!({})).unwrap();
+    h.app.run("drawing.create", json!({"first_sheet_paper": {"size": {"standard": "a3"}, "orientation": "landscape", "dpi": 300}})).unwrap();
     h.app.ui.tab = "DRAWING LAYOUT".into();
-    let result = h.app.run("drawing.view.base", json!({"sheet":"Sheet 1","view":"front","scale":"1:1","position_mm":[210,145]})).unwrap();
-    let view = &result["view"];
-    let dimension =
-        h.app.run("drawing.dimension.add", json!({"view":view,"kind":{"linear":{"a":[0,0,0],"b":[200,0,0],"direction":"horizontal"}}})).unwrap();
+    let flat = h.app.run("drawing.view.flat", json!({"sheet": "Sheet 1", "scale": "1:1", "position_mm": [110, 190]})).unwrap()["view"].clone();
+    let region = json!({"circle": {"centre": [10, 45], "radius": 14}});
+    let place = json!({"at": [300, 190]});
+    h.app.run("drawing.view.detail", json!({"parent": flat, "boundary": region, "scale": "4:1", "place": place})).unwrap();
     h.ctx = egui::Context::default();
     solidcraft_ui_egui::fonts::setup_fonts(&h.ctx);
+    solidcraft_theme::apply(&h.ctx);
     let mut textures = HashMap::new();
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/broken-view-review");
-    std::fs::create_dir_all(&dir).unwrap();
-    let id = solidcraft_engine::doc::ids::decode(view.as_str().unwrap()).unwrap();
-    let sheet = h.app.session.drawing("test").unwrap().view(id).unwrap().sheet;
-    let dim = solidcraft_engine::doc::ids::decode(dimension["dimension"].as_str().unwrap()).unwrap();
-    let mut capture = |h: &mut Harness, name: &str, size: egui::Vec2, tool_open: bool| {
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-        let start = std::time::Instant::now();
-        loop {
-            let output = raster::paint_at(h, &mut textures, vec![], size);
-            let page = solidcraft_ui_egui::drawing_sheet_page::inspect(&h.app);
-            let rail_ready = page["views"].as_array().is_some_and(|states| {
-                states.iter().any(|state| state["view"] == *view && state["status"] == "drawn" && state["out_of_date"] == false)
-            });
-            let sheet_visible = solidcraft_ui_egui::scenario::rect_of("sheet:paper").is_some_and(|paper| screen.intersect(paper).is_positive());
-            let angle = solidcraft_ui_egui::scenario::rect_of("drawing:break:angle");
-            let tool_ready = if tool_open { angle.is_some_and(|rect| screen.contains_rect(rect)) } else { angle.is_none() };
-            assert!(page["error"].is_null(), "{name}: {page}");
-            if rail_ready && page["working"] == false && sheet_visible && tool_ready {
-                let scene = solidcraft_engine::drawing_scene::extract(&mut h.app.session, sheet).unwrap();
-                if !scene.stale_dimensions.contains(&dim) && scene.dimensions.iter().any(|d| d.dimension == dim && d.drawn) {
-                    let image = raster::raster(h, &textures, output);
-                    assert_eq!(image.dimensions(), (size.x as u32, size.y as u32));
-                    image.save(dir.join(name)).unwrap();
-                    break;
-                }
-            }
-            assert!(start.elapsed() < std::time::Duration::from_secs(120), "{name}: angle={angle:?}, page={page}");
-            std::thread::sleep(std::time::Duration::from_millis(1));
+    let size = egui::vec2(1280.0, 720.0);
+    let start = std::time::Instant::now();
+    loop {
+        raster::paint_at(&mut h, &mut textures, vec![], size);
+        let page = solidcraft_ui_egui::drawing_sheet_page::inspect(&h.app);
+        assert!(page["error"].is_null(), "{page}");
+        let drawn = page["views"].as_array().is_some_and(|views| views.len() == 2 && views.iter().all(|view| view["status"] == "drawn"));
+        if drawn && page["working"] == false {
+            break;
         }
-    };
-    let full = egui::vec2(1280.0, 720.0);
-    capture(&mut h, "sheet-before.png", full, false);
-    h.app
-        .run(
-            "drawing.view.break",
-            json!({"view":view,"angle_rad":-60_f64.to_radians(),"shortening_axis":[1,0],
-        "breaks":[{"start":62,"end":112,"gap_mm":6}]}),
-        )
-        .unwrap();
-    h.app.session.selection = vec![solidcraft_engine::Sel::Drawing { drawing: h.app.session.open_drawing.unwrap(), object: id }];
-    h.app.start("drawing.view.break");
-    capture(&mut h, "sheet-break-tool.png", full, true);
-    capture(&mut h, "sheet-break-tool-small.png", egui::vec2(960.0, 640.0), true);
-
-    let design = dir.join("broken-rail.sc");
-    let drawing = solidcraft_engine::doc::ids::encode(h.app.session.open_drawing.unwrap());
-    h.app.run("file.save_as", json!({"path":design})).unwrap();
-    let mut reopened = Harness::new();
-    reopened.app.run("doc.open", json!({"path":design})).unwrap();
-    reopened.app.run("drawing.open", json!({"drawing":drawing})).unwrap();
-    let measurement = reopened.app.run("drawing.dimension.inspect", json!({"dimension":dimension["dimension"]})).unwrap();
-    assert_eq!(measurement["value"], 200.0);
-    let restored = reopened.app.run("drawing.view.inspect", json!({"view":view})).unwrap();
-    assert_eq!(restored["breaks"]["breaks"].as_array().unwrap().len(), 1);
-}
-
-#[test]
-fn render_oblique_sample_for_alignment_review() {
-    let mut h = Harness::new();
-    h.ctx = egui::Context::default();
-    solidcraft_ui_egui::fonts::setup_fonts(&h.ctx);
-    theme::set_dark(true);
-    theme::apply(&h.ctx);
-    let mut preview = BreakPreview::oblique_sample();
-    let mut textures = HashMap::new();
-    let mut output = None;
-    for frame in 0..8 {
-        let mut out = h.ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 820.0))),
-                time: Some(f64::from(frame) / 15.0),
-                ..Default::default()
-            },
-            |ui| {
-                let ctx = ui.ctx().clone();
-                let tokens = theme::Tokens::get();
-                Container::new(&ctx, Surface::Viewport)
-                    .frame(&ctx, tokens.panel, solidcraft_ui_egui::frame::Side::Right)
-                    .inner_margin(tokens.space_12)
-                    .show(ui, |ui| preview.show(ui));
-            },
-        );
-        raster::collect_textures(&mut textures, &mut out);
-        output = Some(out);
+        assert!(start.elapsed() < std::time::Duration::from_secs(120), "{page}");
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let screenshot = raster::raster(&mut h, &textures, output.unwrap());
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/broken-view-review");
+    h.app.start("drawing.dimension");
+    for _ in 0..10 {
+        raster::paint_at(&mut h, &mut textures, vec![], size);
+    }
+    // The left edge: 40 mm on paper left of the detail's middle.
+    let paper = rect_of("sheet:paper").unwrap();
+    let at = egui::pos2(paper.left() + paper.width() * 260.0 / 420.0, paper.bottom() - paper.height() * 185.0 / 297.0);
+    for _ in 0..6 {
+        raster::paint_at(&mut h, &mut textures, vec![egui::Event::PointerMoved(at)], size);
+    }
+    let out = raster::paint_at(&mut h, &mut textures, vec![], size);
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/flat-detail-picture");
     std::fs::create_dir_all(&dir).unwrap();
-    screenshot.save(dir.join("aligned-oblique.png")).unwrap();
+    raster::raster(&mut h, &textures, out).save(dir.join("sheet.png")).unwrap();
+    println!("PICTURE paper {paper:?}, pointer {at:?}");
 }
