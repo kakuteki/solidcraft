@@ -232,15 +232,10 @@ fn column_of(s: &Session, p: &Value, cmd: &str) -> Result<Column> {
         return Ok(Column::SuppressJoint(id));
     }
     if let Some(n) = str_(p, "param") {
-        // The column of a parameter that is gone can still be deleted (#43992).
-        let column = Column::Param(n.to_string());
-        if bool_(p, "delete") == Some(true) && s.doc.configs.columns.contains(&column) {
-            return Ok(column);
-        }
         if !s.doc.all_param_exprs().iter().any(|(m, _, _)| m == n) && s.doc.text_param(n).is_none() {
             return Err(bad(cmd, format!("no parameter `{n}`")));
         }
-        return Ok(column);
+        return Ok(Column::Param(n.to_string()));
     }
     if let Some(value) = p.get("folder") {
         let id = folder_id(s, value, cmd)?;
@@ -353,7 +348,7 @@ fn configure(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn show(s: &mut Session, _p: &Value) -> Result<Value> {
     let table = table(s, "config.table")?;
-    to_reply("config.table", ConfigTableReply { table, note: None, param_warnings: Vec::new() })
+    to_reply("config.table", ConfigTableReply { table, param_warnings: Vec::new() })
 }
 
 fn reply_kind(p: &Value, cmd: &str) -> Result<RowReplyKind> {
@@ -465,17 +460,16 @@ fn table(s: &Session, cmd: &str) -> Result<ConfigTable> {
 
 fn column(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "config.column";
-    let c = column_of(s, p, cmd)?;
-    // The column of an input that is gone (#43992) goes with the rules that name it, and the reply says so. The
-    // rows are not checked then: with another such column none of them could be activated yet.
+    // The column of an input that is gone (#43992) goes with the rules that name it. The rows are not checked
+    // then: with another such column none of them could be activated yet.
     if bool_(p, "delete") == Some(true)
-        && let Column::Param(name) = &c
-        && !s.doc.has_parameter(name)
+        && let Some(name) = str_(p, "param").filter(|name| !s.doc.has_parameter(name))
+        && s.doc.configs.columns.contains(&Column::Param(name.to_string()))
     {
-        let note = s.doc_mut().remove_configuration_inputs(std::slice::from_ref(name));
-        let table = table(s, cmd)?;
-        return to_reply(cmd, ConfigTableReply { table, note, param_warnings: Vec::new() });
+        s.doc_mut().remove_configuration_inputs(&[name.to_string()]);
+        return show(s, p);
     }
+    let c = column_of(s, p, cmd)?;
     if bool_(p, "delete").unwrap_or(false) {
         let t = &mut s.doc_mut().configs;
         let i = t.columns.iter().position(|x| *x == c).ok_or_else(|| bad(cmd, "not a column of the table"))?;
