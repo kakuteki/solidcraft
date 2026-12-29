@@ -1074,6 +1074,7 @@ pub fn with_unit_on_added_numbers(s: &str, unit: &str, scale: f64, lookup: &dyn 
         let prev = k.and_then(token);
         // `1/8` is one number before a unit, as sizes are written.
         let fraction = matches!((token(i + 1), token(i + 2)), (Some(Tok::Op('/')), Some(Tok::Num(_))));
+        let fraction = fraction && scale < 0.0;
         let after = if fraction { i + 3 } else { i + 1 };
         if let (true, Some((.., end))) = (fraction, spans.get(i + 2))
             && (additive(prev) || additive(token(after)))

@@ -238,7 +238,7 @@ fn keep_length(s: &Session, cmd: &str, expressions: &mut serde_json::Map<String,
     use solidcraft_doc::expr;
     let unit = s.doc.units.trim();
     let scale = expr::unit_info(unit).filter(|(kind, _)| *kind == Kind::Length).map_or(1.0, |(_, scale)| scale);
-    if scale == 1.0 || expr::references(expr.as_str()).is_empty() {
+    if scale > 0.0 || expr::references(expr.as_str()).is_empty() {
         keep(expressions, field, expr);
         return Ok(());
     }
@@ -668,7 +668,7 @@ fn exact_coordinates(cmd: &str, item: &mut Value) -> Result<()> {
 /// inches), as the rest of the app reads it (item 18, ruling of 18 Dec), in a formula too:
 /// `1/4` and `w + 1/8` as a feature's size reads them (#43694).
 fn length(s: &Session, cmd: &str, expr: &str) -> Result<f64> {
-    super::features::built_length(s, &s.doc.with_design_unit(expr, Kind::Length)).map_err(|e| bad(cmd, e.to_string()))
+    super::features::typed_value(&s.doc, &s.doc.with_design_unit(expr, Kind::Length), Kind::Length).map_err(|e| bad(cmd, e.to_string()))
 }
 
 /// The weld settings `p` describes (weld.create's parameters), its expressions evaluated and
