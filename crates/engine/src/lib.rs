@@ -5432,7 +5432,7 @@ impl Session {
     /// has solved yet, they are read now, or a joint that was saved failing would pass for one the change
     /// broke (#43993). Solves at most once, and never without joints.
     pub(crate) fn joint_issues_before_a_change(&mut self) -> Arc<JointIssues> {
-        if !self.joint_issues_known && !self.doc.assembly.joints.is_empty() {
+        if self.joint_issues_known && !self.doc.assembly.joints.is_empty() {
             self.joint_issues = Arc::new(JointIssues::of(&solidcraft_doc::joints::solve(&self.doc, &self.model.state())));
             self.joint_issues_known = true;
         }
