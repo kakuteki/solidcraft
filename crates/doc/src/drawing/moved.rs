@@ -13,8 +13,7 @@ use super::Drawing;
 use crate::drawing_view::{HiddenBody, OccurrencePaths};
 use crate::{Document, FeatureKind, IDENTITY, MAX_PLACEMENT_DEPTH, Mat, mat_mul};
 
-/// The most placements looked through for the one that is where the reference was. With more, no reference
-/// follows: a second one in the same place could be among those not looked at.
+/// The most placements looked through for the one that is where the reference was.
 const MAX_FOUND: usize = 256;
 
 /// How the paths of `from` read in `to`, for the bodies named as `named` says there.
@@ -43,31 +42,28 @@ fn moved_bodies(doc: &Document) -> HashMap<&str, (u64, u64, Mat)> {
     found
 }
 
-/// Every path to occurrence `id`; `None` when there are more than [`MAX_FOUND`].
-fn paths_to(doc: &Document, id: u64, depth: usize) -> Option<Vec<Vec<u64>>> {
-    let Some(o) = doc.occurrences.iter().find(|o| o.id == id) else { return Some(Vec::new()) };
-    let mut paths = paths_of(doc, o.parent, depth)?;
-    paths.iter_mut().for_each(|path| path.push(id));
-    Some(paths)
+/// Every path to occurrence `id`, at most [`MAX_FOUND`].
+fn paths_to(doc: &Document, id: u64, depth: usize) -> Vec<Vec<u64>> {
+    let Some(o) = doc.occurrences.iter().find(|o| o.id == id) else { return Vec::new() };
+    paths_of(doc, o.parent, depth)
+        .into_iter()
+        .map(|mut path| {
+            path.push(id);
+            path
+        })
+        .collect()
 }
 
-/// Every path to a placement of `component`, `[]` alone for the design itself; `None` when there are more
-/// than [`MAX_FOUND`], or they go deeper than a design may.
-fn paths_of(doc: &Document, component: u64, depth: usize) -> Option<Vec<Vec<u64>>> {
+/// Every path to a placement of `component`, at most [`MAX_FOUND`]: `[]` alone for the design itself.
+fn paths_of(doc: &Document, component: u64, depth: usize) -> Vec<Vec<u64>> {
     if component == 0 {
-        return Some(vec![Vec::new()]);
+        return vec![Vec::new()];
     }
     if depth >= MAX_PLACEMENT_DEPTH {
-        return None;
+        return Vec::new();
     }
-    let mut paths = Vec::new();
-    for o in doc.occurrences.iter().filter(|o| o.component == component) {
-        paths.extend(paths_to(doc, o.id, depth.saturating_add(1))?);
-        if paths.len() > MAX_FOUND {
-            return None;
-        }
-    }
-    Some(paths)
+    let placed = doc.occurrences.iter().filter(|o| o.component == component);
+    placed.flat_map(|o| paths_to(doc, o.id, depth.saturating_add(1))).take(MAX_FOUND).collect()
 }
 
 /// Whether two frames put the same geometry in the same place, to a millionth of a millimetre.
@@ -94,8 +90,8 @@ impl Moved<'_> {
                 && owner == component
                 && owner != new_owner
             {
-                let once = paths_of(self.from, owner, 0).is_some_and(|paths| paths.len() == 1);
-                return self.found(paths_of(self.to, new_owner, 0)?, once, &mat_mul(&frame, &old), &new);
+                let once = paths_of(self.from, owner, 0).len() == 1;
+                return self.found(paths_of(self.to, new_owner, 0), once, &mat_mul(&frame, &old), &new);
             }
         }
         if self.to.stored_path_placement(path).is_some_and(|(c, _)| c == component) {
@@ -105,8 +101,8 @@ impl Moved<'_> {
         if self.to.occurrences.iter().find(|o| o.id == id)?.component != component {
             return None;
         }
-        let once = paths_to(self.from, id, 0).is_some_and(|paths| paths.len() == 1);
-        self.found(paths_to(self.to, id, 0)?, once, &frame, &IDENTITY)
+        let once = paths_to(self.from, id, 0).len() == 1;
+        self.found(paths_to(self.to, id, 0), once, &frame, &IDENTITY)
     }
 
     /// The one of `paths` the reference means: the only one when it had only one before (`once`), else
@@ -177,9 +173,8 @@ impl Document {
     /// Whether `other` has a placement of this design under another parent, or another list of body
     /// moves: without either no path changes.
     fn places_otherwise(&self, other: &Document) -> bool {
-        // A move can be edited to take its bodies elsewhere: its definition counts, not only that it is there.
-        fn moves(doc: &Document) -> impl Iterator<Item = (u64, &FeatureKind)> + '_ {
-            doc.features.iter().filter(|f| matches!(f.kind, FeatureKind::BodyTransfer { .. })).map(|f| (f.id, &f.kind))
+        fn moves(doc: &Document) -> impl Iterator<Item = u64> + '_ {
+            doc.features.iter().filter(|f| matches!(f.kind, FeatureKind::BodyTransfer { .. })).map(|f| f.id)
         }
         if !moves(self).eq(moves(other)) {
             return true;
