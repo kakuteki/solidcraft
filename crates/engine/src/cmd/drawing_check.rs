@@ -76,7 +76,6 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
     // One copy of the design for each other state the views draw, for every check that reads one.
     let mut sessions = ViewSessions::new(s);
     findings.extend(references(&mut sessions, &d, &sheets, &held)?);
-    findings.extend(other_configuration(s, &mut sessions, &d, &sheets));
     findings.extend(fields_and_rows(s, &d, &sheets));
     findings.extend(gdt(s, &d, &sheets));
     findings.extend(weld(s, &d, &sheets));
