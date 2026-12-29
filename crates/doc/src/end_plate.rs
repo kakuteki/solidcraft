@@ -812,7 +812,7 @@ fn next_mark_beside(doc: &Document, ids: &[u64]) -> String {
             FeatureKind::FrameMember { names: members, .. } => names.extend(members.values()),
             _ => {}
         }
-        if !ids.contains(&f.id) || !matches!(f.kind, FeatureKind::FrameEndPlate { .. }) {
+        if !ids.contains(&f.id) {
             taken.extend(names.into_iter().filter_map(|name| mark_of_plate(name)));
         }
     }
