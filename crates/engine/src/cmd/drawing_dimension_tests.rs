@@ -9152,3 +9152,15 @@ fn an_arc_across_a_gap_doesnt_lend_its_far_side() {
         assert!(far(edge).unwrap().dist(Vec3::new(20.0, 0.0, 50.0)) < 1e-9, "edge {edge}, left of the slot");
     }
 }
+
+/// Throwaway: the sheet of the pull request's picture, written to C:/work/sclogs/g43636/after.png.
+#[test]
+fn picture_43636() {
+    let mut s = Session::default();
+    let commands: Value = serde_json::from_str(r##"[{"command": "solid.box", "params": {"length": 60, "width": 40, "height": 4, "operation": "new", "body_name": "Plate", "name": "Plate"}}, {"command": "solid.hole", "params": {"position": [20, 20, 4], "diameter": 4, "name": "Hole"}}, {"command": "drawing.create", "params": {"name": "Metres", "units": "m"}}, {"command": "drawing.view.base", "params": {"sheet": "Sheet 1", "view": "top", "scale": "2:1", "position_mm": [150, 180]}}, {"command": "drawing.view.base", "params": {"sheet": "Sheet 1", "view": "front", "scale": "2:1", "position_mm": [150, 100]}}, {"command": "drawing.dimension.add", "params": {"view": "Top", "kind": {"radial": {"edge": [22, 20, 4]}}}}, {"command": "drawing.dimension.add", "params": {"view": "Front", "kind": {"length": {"edge": [0, 0, 2]}}}}, {"command": "drawing.dimension.add", "params": {"view": "Front", "kind": {"ordinate": {"origin": [0, 0, 4], "targets": [[0, 0, 0], [0, 0, 4]], "direction": "vertical"}}, "offset_mm": 20}}, {"command": "drawing.hole_callout", "params": {"feature": 2}}]"##).unwrap();
+    for command in commands.as_array().unwrap() {
+        run(&mut s, command["command"].as_str().unwrap(), command["params"].clone());
+    }
+    std::fs::create_dir_all("C:/work/sclogs/g43636").unwrap();
+    run(&mut s, "drawing.export", json!({"sheet": "Sheet 1", "format": "png", "dpi": 200, "path": "C:/work/sclogs/g43636/after.png"}));
+}
