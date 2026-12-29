@@ -7528,7 +7528,7 @@ impl Session {
                 if let Some(warned) = warned_before {
                     cmd::add_changed_warnings(&mut v, self, Arc::unwrap_or_clone(warned));
                 }
-                if let Some(before) = joints_before {
+                if let Some(before) = joints_before.filter(|_| spec.id.is_empty()) {
                     cmd::add_failing_joints(&mut v, self, &before);
                 }
                 if outermost && live.is_none() && self.replacements == replacements {
