@@ -2818,15 +2818,14 @@ fn document_units(s: &mut Session, p: &Value) -> Result<Value> {
     // A sum or a parameter with no unit typed straight into a feature (`10/2`, `w+1`) keeps the
     // old unit too.
     let values = s.doc.param_values().0;
-    let mut left: Vec<String> = Vec::new();
+    let left: Vec<String> = Vec::new();
     let rewritten: Vec<(u64, solidcraft_doc::FeatureKind)> = s
         .doc
         .features
         .iter()
         .filter_map(|f| {
             let mut kind = f.kind.clone();
-            let (changed, unkept) = super::clipboard_foreign::keep_length_units(&mut kind, &old, &values);
-            left.extend(unkept.iter().map(|e| format!("`{e}` of {}", f.name)));
+            let changed = super::clipboard_foreign::keep_length_units(&mut kind, &old, &values);
             changed.then_some((f.id, kind))
         })
         .collect();
