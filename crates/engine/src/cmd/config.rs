@@ -460,15 +460,6 @@ fn table(s: &Session, cmd: &str) -> Result<ConfigTable> {
 
 fn column(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "config.column";
-    // The column of an input that is gone (#43992) goes with the rules that name it. The rows are not checked
-    // then: with another such column none of them could be activated yet.
-    if bool_(p, "delete") == Some(true)
-        && let Some(name) = str_(p, "param").filter(|name| !s.doc.has_parameter(name))
-        && s.doc.configs.columns.contains(&Column::Param(name.to_string()))
-    {
-        s.doc_mut().remove_configuration_inputs(&[name.to_string()]);
-        return show(s, p);
-    }
     let c = column_of(s, p, cmd)?;
     if bool_(p, "delete").unwrap_or(false) {
         let t = &mut s.doc_mut().configs;
