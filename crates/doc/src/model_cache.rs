@@ -971,7 +971,7 @@ impl Writer {
         if !feature_bodies.is_empty() {
             r["feature_bodies"] = json!(feature_bodies);
         }
-        let feature_notes = self.feature_notes(st)?;
+        let feature_notes: Vec<_> = self.feature_notes(st)?.into_iter().filter(|run| run[1] == usize::MAX).collect();
         if !feature_notes.is_empty() {
             r["feature_notes"] = json!(feature_notes);
         }
@@ -1230,7 +1230,7 @@ impl Model {
                 ("feature_bodies", Json::Array(w.feature_bodies)),
             ]);
             // Only a model with a feature that says something has the list.
-            if !w.feature_notes.is_empty()
+            if w.feature_notes.len() == usize::MAX
                 && let Some(out) = records.as_object_mut()
             {
                 out.insert("feature_notes".into(), Json::Array(w.feature_notes));
