@@ -922,6 +922,36 @@ fn a_small_length_takes_the_decimals_that_show_it() {
     assert_eq!((styled(4.0).as_str(), styled(0.0)), ("0,004", styled(0.000_01)));
 }
 
+/// Whether a length would read 0 is asked with the drawing's own rounding (#43656's review): 5 mm in
+/// metres at 2 decimals reads 0.01 where a half rounds away from zero, as it did, and 0.005 where it
+/// rounds to an even 0. The text, what it is read back as, the tolerance and a second unit agree.
+#[test]
+fn a_half_way_small_length_reads_by_the_drawings_own_rounding() {
+    use crate::display_units::Ties;
+
+    let (drawing, added) = measured();
+    let mut d = drawing.dimension(added[0]).unwrap().clone();
+    d.decimals = 2;
+    d.tolerance = Some(DimensionTolerance::PlusMinus { plus: 10.0, minus: 10.0 });
+    let metres = AlternateUnit { unit: "m".into(), decimals: 2, place: AlternatePlacement::Brackets };
+    for (ties, text, tolerance, mm) in [(Ties::HalfAwayFromZero, "0.01", "0.01 ±0.01", 10.0), (Ties::HalfEven, "0.005", "0.005 ±0.010", 5.0)] {
+        let number = NumberFormat { ties, ..NumberFormat::default() };
+        let shown = profiled_label(LabelKind::Length, 5.0, "m", 2, LengthFormat::Decimal, number);
+        assert_eq!(shown, text, "{ties:?}");
+        assert_eq!(
+            profiled_label(LabelKind::Length, -5.0, "m", 2, LengthFormat::Decimal, number),
+            format!("{}{text}", if ties == Ties::HalfEven { "-" } else { "\u{2212}" })
+        );
+        assert!((length_shown_mm(5.0, "m", 2, LengthFormat::Decimal, &number) - mm).abs() < 1e-9, "{ties:?}");
+        let measured = Measured { value: 5.0, foreshortened: false };
+        let (written, ..) = resolve_display(&d, Some(measured), Some(LabelKind::Length), Some(&shown), "m", LengthFormat::Decimal, &number);
+        assert_eq!(written.as_deref(), Some(tolerance), "{ties:?}");
+        let (low, high) = limits_shown_mm(&d, 5.0, "m", LengthFormat::Decimal, &number).unwrap();
+        assert!((low - (mm - 10.0)).abs() < 1e-9 && (high - (mm + 10.0)).abs() < 1e-9, "{ties:?}: {low} to {high}");
+        assert_eq!(second_value(5.0, "mm", &metres, &number).unwrap().number.text, text, "{ties:?}");
+    }
+}
+
 /// The tolerance beside a small length has at least its decimals, and what the paper allows is read
 /// from the number it shows, not from the 0 it would have shown (#43636). Limits have their own.
 #[test]
@@ -932,7 +962,7 @@ fn a_small_lengths_tolerance_is_written_beside_the_number_it_shows() {
     let text = |d: &Dimension, mm: f64| {
         let shown = profiled_label(LabelKind::Length, mm, "m", d.decimals, LengthFormat::Decimal, point);
         let measured = Measured { value: mm, foreshortened: false };
-        let (text, _, warnings) = resolve_display(d, Some(measured), Some(LabelKind::Length), Some(&shown), "m", LengthFormat::Decimal);
+        let (text, _, warnings) = resolve_display(d, Some(measured), Some(LabelKind::Length), Some(&shown), "m", LengthFormat::Decimal, &point);
         (text.unwrap(), warnings)
     };
     let allowed = |d: &Dimension, mm: f64| limits_shown_mm(d, mm, "m", LengthFormat::Decimal, &point).unwrap();
@@ -2210,7 +2240,7 @@ fn a_second_units_limits_stay_inside_the_printed_ones() {
 
         let shown = profiled_label(LabelKind::Length, value, units, d.decimals, format, point);
         let measured = Measured { value, foreshortened: false };
-        let (text, ..) = resolve_display(&d, Some(measured), Some(LabelKind::Length), Some(&shown), units, format);
+        let (text, ..) = resolve_display(&d, Some(measured), Some(LabelKind::Length), Some(&shown), units, format, &point);
         let text = text.unwrap();
         // What the paper allows, the lower limit first.
         let (low, high) = if limits {

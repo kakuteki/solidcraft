@@ -171,11 +171,13 @@ fn rounded_as_asked(value: f64, kind: expr::Kind, unit: &str, decimals: u8, conv
 const NO_LENGTH_MM: f64 = 1e-4;
 
 /// How many decimals a length of `mm` reads with in `units` when it is asked for `decimals`: as many,
-/// unless it would read 0 there. Then as many as show its first significant digit, up to `most`, as a
-/// hole callout does: 4 mm in metres at 2 reads `0.004`, never `0.00` (#43636).
-fn places_shown(mm: f64, units: &str, decimals: u8, most: u8) -> u8 {
+/// unless it would read 0 there, rounded as `number` rounds. Then as many as show its first
+/// significant digit, up to `most`, as a hole callout does: 4 mm in metres at 2 reads `0.004`, never
+/// `0.00` (#43636). No dimension can be asked for more than [`MAX_DECIMALS`], so one under a
+/// thousandth of a millimetre in metres reads 0.
+fn places_shown(mm: f64, units: &str, decimals: u8, most: u8, number: &NumberFormat) -> u8 {
     let (scale, unit) = unit_scale(units);
-    let reads_zero = || format_value(mm, expr::Kind::Length, unit, decimals, &NumberFormat::default()).is_ok_and(|shown| shown.value == 0.0);
+    let reads_zero = || format_value(mm, expr::Kind::Length, unit, decimals, number).is_ok_and(|shown| shown.value == 0.0);
     if mm.abs() <= NO_LENGTH_MM || !reads_zero() {
         return decimals;
     }
@@ -184,8 +186,8 @@ fn places_shown(mm: f64, units: &str, decimals: u8, most: u8) -> u8 {
 
 /// The decimals beside which the tolerance of a length of `mm` is written: its own as shown
 /// ([`places_shown`]), or `decimals` where it is written as a fraction.
-fn nominal_places(mm: f64, units: &str, decimals: u8, format: LengthFormat) -> u8 {
-    if fraction_shown_mm(mm, units, format).is_some() { decimals } else { places_shown(mm, units, decimals, MAX_DECIMALS) }
+fn nominal_places(mm: f64, units: &str, decimals: u8, format: LengthFormat, number: &NumberFormat) -> u8 {
+    if fraction_shown_mm(mm, units, format).is_some() { decimals } else { places_shown(mm, units, decimals, MAX_DECIMALS, number) }
 }
 
 /// Fractional inches when the drawing asks for them, or a decimal in the resolved units.
@@ -204,7 +206,7 @@ fn fraction_shown_mm(mm: f64, units: &str, format: LengthFormat) -> Option<f64> 
 fn length_shown_mm(mm: f64, units: &str, decimals: u8, format: LengthFormat, number: &NumberFormat) -> f64 {
     fraction_shown_mm(mm, units, format).unwrap_or_else(|| {
         let (scale, unit) = unit_scale(units);
-        let places = places_shown(mm, units, decimals, MAX_DECIMALS);
+        let places = places_shown(mm, units, decimals, MAX_DECIMALS, number);
         format_value(mm, expr::Kind::Length, unit, places, number).map_or(mm, |shown| shown.value / scale)
     })
 }
@@ -225,7 +227,7 @@ fn limits_shown_mm(d: &Dimension, value: f64, units: &str, format: LengthFormat,
     match d.tolerance.as_ref()? {
         DimensionTolerance::PlusMinus { plus, minus } => {
             let nominal = length_shown_mm(value, units, d.decimals, format, number);
-            let places = tolerance_places(nominal_places(value, units, d.decimals, format), [*plus, *minus], scale);
+            let places = tolerance_places(nominal_places(value, units, d.decimals, format, number), [*plus, *minus], scale);
             // One printed after a ± is the upper one.
             let minus = if is_symmetric(*plus, *minus) { plus } else { minus };
             Some((sum(nominal - shown(*minus, places)), sum(nominal + shown(*plus, places))))
@@ -263,7 +265,7 @@ fn length_in_format(mm: f64, units: &str, decimals: u8, format: LengthFormat, nu
     {
         return text;
     }
-    rounded_as_asked(mm, expr::Kind::Length, unit, places_shown(mm, units, decimals, MAX_DECIMALS), value, number)
+    rounded_as_asked(mm, expr::Kind::Length, unit, places_shown(mm, units, decimals, MAX_DECIMALS, &number), value, number)
 }
 
 /// What a reading says: `value`, in model millimetres or radians for an angle, in `units` with
@@ -492,7 +494,7 @@ fn second_value(mm: f64, units: &str, alternate: &AlternateUnit, number: &Number
         return None;
     }
     let at = |mm: f64| {
-        let decimals = places_shown(mm, &alternate.unit, alternate.decimals, display_units::MAX_DECIMALS);
+        let decimals = places_shown(mm, &alternate.unit, alternate.decimals, display_units::MAX_DECIMALS, number);
         alternate_length(mm, units, &AlternateUnit { decimals, ..alternate.clone() }, number).ok()
     };
     let shown = at(mm)?;
@@ -3318,7 +3320,7 @@ impl<'a> Lookup<'a> {
         };
         let number = measured.zip(label).map(|(m, kind)| profiled_label(kind, m.value, units, d.decimals, format, rules));
         let (members, points, reach, exact) = found.map_or_else(Default::default, |f| (f.members, f.points, f.reach, f.exact));
-        let (mut text, tolerance, mut warnings) = resolve_display(d, measured, label, number.as_deref(), units, format);
+        let (mut text, tolerance, mut warnings) = resolve_display(d, measured, label, number.as_deref(), units, format, &rules);
         // The second unit goes on a length the text shows: never an angle or a text that hides
         // the number. With a tolerance it shows the limits it allows, after or under the whole text.
         let mut tolerance = tolerance;
@@ -5085,7 +5087,7 @@ pub fn in_role(role: DimensionRole, text: String) -> String {
 }
 
 /// Formats `d`'s displayed text, optional structured ISO 129-1 tolerance layout, and any warnings
-/// from `measured` and `label` in `units`.
+/// from `measured` and `label` in `units`; `rules` are those `number` was written with.
 fn resolve_display(
     d: &Dimension,
     measured: Option<Measured>,
@@ -5093,6 +5095,7 @@ fn resolve_display(
     number: Option<&str>,
     units: &str,
     format: LengthFormat,
+    rules: &NumberFormat,
 ) -> (Option<String>, Option<ResolvedTolerance>, Vec<String>) {
     let plain_fallback = || d.override_text.as_deref().map_or_else(|| number.map(str::to_string), |t| Some(text_shown(t, number)));
     let (Some(m), Some(kind), Some(num_str), Some(tol)) = (measured, label, number, d.tolerance.as_ref()) else {
@@ -5118,7 +5121,7 @@ fn resolve_display(
             (Some(wrap_override(&core)), Some(ResolvedTolerance::Inline(fit.clone())), warnings)
         }
         DimensionTolerance::PlusMinus { plus, minus } => {
-            let decimals = if is_angle { d.decimals } else { nominal_places(m.value, units, d.decimals, format) };
+            let decimals = if is_angle { d.decimals } else { nominal_places(m.value, units, d.decimals, format, rules) };
             let tol_decimals = tolerance_places(decimals, [*plus, *minus], display_scale);
             let style = DimensionStyle {
                 unit: unit.into(),
