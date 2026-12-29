@@ -1195,7 +1195,7 @@ fn a_rectangular_patterns_lengths_are_in_the_designs_unit() {
     assert_eq!(s.doc.to_json(), before);
 }
 
-/// #NNN: in an inch design a spacing typed as `gap = 0.25 in`, with nothing for the second direction,
+/// #44117: in an inch design a spacing typed as `gap = 0.25 in`, with nothing for the second direction,
 /// was refused: "`gap` is defined twice with different values". It defines `gap` once, in the design's
 /// unit, and both spacings follow it.
 #[test]
