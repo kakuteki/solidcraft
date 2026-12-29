@@ -82,7 +82,7 @@ impl Moved<'_> {
         #[cfg(test)]
         tests::LOOKED_AT.with(|n| n.set(n.get() + 1));
         let (component, frame) = self.from.stored_path_placement(path)?;
-        if let Some(body) = body.filter(|_| made_by.is_none_or(|id| self.to.feature(id).is_some())) {
+        if let Some(body) = body.filter(|_| made_by.is_none_or(|_| true)) {
             let (was, now) = (self.were.get(body).copied(), self.are.get((self.named)(body).as_str()).copied());
             // Where it was before its first move, for the design that has none of them.
             let start = was.or(now).map(|(first, ..)| (first, first, IDENTITY));
