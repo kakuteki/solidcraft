@@ -26,6 +26,57 @@ fn ladder() -> (Harness, String) {
     (h, v)
 }
 
+/// The [`ladder`] with a Frame Member on the vertical line, its sketch open again and Trim on.
+fn framed_ladder() -> (Harness, String) {
+    let (mut h, v) = ladder();
+    run(&mut h, "sketch.finish", json!({}));
+    let profile = json!({"kind": "channel", "width": 3, "height": 6, "web": 0.5, "flange": 0.6});
+    let sketch = h.app.session.doc.features[0].name.clone();
+    run(&mut h, "frame.member", json!({"sketch": sketch, "profile": profile, "name": "Post frame", "body_name": "Post", "lines": [v]}));
+    run(&mut h, "sketch.edit", json!({"sketch": sketch}));
+    h.call("ui.view", json!({"view": "top"}));
+    h.app.cam.distance = 60.0;
+    h.frames(3);
+    h.call("ui.start", json!({"command": "sketch.trim"}));
+    h.frames(2);
+    (h, v)
+}
+
+/// #42978: a Trim in the middle of a frame member's line, clicked or dragged, and a Break say on the
+/// status line that the member is shorter, with Undo beside it. A Trim at the line's end doesn't.
+#[test]
+fn a_cut_that_leaves_a_frame_member_on_one_piece_says_so_with_undo() {
+    for (how, length) in [("click", 5), ("drag", 5), ("break", 10)] {
+        let (mut h, v) = framed_ladder();
+        let told = |h: &Harness| h.app.status.as_ref().is_some_and(|(said, ..)| said.contains("stands only on"));
+        match how {
+            "click" => {
+                h.step(&json!({"click": {"sketch": [10, 5]}})).unwrap();
+            }
+            "drag" => {
+                let (a, b) = (screen(&mut h, 5.0, 5.0), screen(&mut h, 15.0, 5.0));
+                let mut path = vec![a];
+                path.extend(steps(a, b, 8));
+                press_and_move(&mut h, &path);
+                assert!(!told(&h), "nothing is cut before the drag is let go: {:?}", h.app.status);
+                release(&mut h, b);
+            }
+            _ => {
+                run(&mut h, "sketch.break", json!({"curve": v, "points": [[10, 5]]}));
+            }
+        }
+        let (said, _, error) = h.app.status.clone().expect("a status message");
+        let want = format!("Frame Member `Post frame`: `Post` stands only on `{v}`, now {length} mm long (was 20 mm); it has no member on `");
+        assert!(said.starts_with(&want) && !error && h.app.status_undo, "{how}: {said}, wanted {want}");
+        run(&mut h, "edit.undo", json!({}));
+        assert_eq!(sketch(&h).curves.len(), 3, "{how}: Undo joins the line again");
+
+        let (mut h, _) = framed_ladder();
+        h.step(&json!({"click": {"sketch": [10, 12]}})).unwrap();
+        assert!(!told(&h), "a trim at the end is what was asked for: {:?}", h.app.status);
+    }
+}
+
 #[test]
 fn dragging_across_pieces_trims_them_all_in_one_undo_step() {
     let (mut h, v) = ladder();
