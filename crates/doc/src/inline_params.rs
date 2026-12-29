@@ -173,7 +173,11 @@ impl Document {
             let id = f.id;
             if let FeatureKind::Sketch { sketch, .. } = &mut f.kind {
                 let new = |owner: &str, e: &str| expr::definition(e).is_some() && !kept.contains(&(id, owner.to_string(), e.to_string()));
-                for p in &mut sketch.points {
+                let defines =
+                    |p: &solidcraft_sketch::SPoint| p.exprs.as_deref().is_some_and(|e| e.list().iter().any(|(_, e)| expr::definition(e).is_some()));
+                // The points are shared between copies of the sketch until one is changed.
+                let named = if sketch.points.iter().any(defines) { sketch.points.iter_mut().collect() } else { Vec::new() };
+                for p in named {
                     for e in p.exprs.as_deref_mut().map(|exprs| exprs.list_mut()).unwrap_or_default() {
                         if new(&p.id, e) {
                             let reads = coordinate_reads(e);
