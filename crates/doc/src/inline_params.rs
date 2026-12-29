@@ -26,8 +26,7 @@ enum Reads<'a> {
     Typed(Kind),
     /// A model parameter's (a dimension's) own unit.
     Unit(&'a str),
-    /// A primitive's placement coordinate, or a sketch pattern's length: millimetres whatever the
-    /// design's units. (A pattern's spacing is in its dimension's parameter too, which is in mm.)
+    /// A primitive's placement coordinate: millimetres whatever the design's units.
     Millimetres,
     /// A value of no fixed kind: the parameter takes its value's unit.
     Inferred,
@@ -147,19 +146,19 @@ impl Document {
                         found.take(e, Reads::Typed(Kind::Unitless));
                     }
                     for (key, e) in &mut p.expressions {
-                        let reads = match key.as_str() {
-                            "count" | "count2" => Reads::Typed(Kind::Unitless),
-                            "angle" => Reads::Typed(Kind::Angle),
-                            _ => Reads::Millimetres,
+                        let kind = match key.as_str() {
+                            "count" | "count2" => Kind::Unitless,
+                            "angle" => Kind::Angle,
+                            _ => Kind::Length,
                         };
-                        found.take(e, reads);
+                        found.take(e, Reads::Typed(kind));
                     }
                     for e in p.kind.row_expressions_mut() {
-                        found.take(e, Reads::Millimetres);
+                        found.take(e, Reads::Typed(Kind::Length));
                     }
                 }
                 for e in sketch.groups.iter_mut().flat_map(|g| g.patterns.iter_mut()).flat_map(|gp| gp.expressions_mut()) {
-                    found.take(e, Reads::Millimetres);
+                    found.take(e, Reads::Typed(Kind::Length));
                 }
                 for link in &mut sketch.links {
                     if let solidcraft_sketch::LinkSource::Text { exprs, .. } = &mut link.source {
