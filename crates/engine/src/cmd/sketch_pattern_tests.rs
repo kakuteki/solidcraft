@@ -1193,6 +1193,11 @@ fn a_rectangular_patterns_lengths_are_in_the_designs_unit() {
     let e = s.execute("sketch.pattern.rectangular", &spaced("max(p, 1/4)")).unwrap_err().to_string();
     assert!(e.contains("`spacing`: write the unit of each length"), "{e}");
     assert_eq!(s.doc.to_json(), before);
+    // A spacing the extent works out is not read, so it is not refused either.
+    let unused = json!({"entities":["seed"],"count":2,"distance1":"count_extent","extent1":"1/4","spacing":"max(p, 1/4)"});
+    run(&mut s, "sketch.pattern.rectangular", unused);
+    let made = sketch(&s).patterns.last().unwrap().clone();
+    assert!(matches!(made.kind, solidcraft_sketch::SketchPatternKind::Rectangular { spacing, .. } if close(spacing, 6.35)), "{:?}", made.kind);
 }
 
 /// #44106: a circular pattern has no lengths: its count and angle are read as before.

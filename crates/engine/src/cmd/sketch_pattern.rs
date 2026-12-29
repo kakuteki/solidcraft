@@ -455,7 +455,12 @@ fn lengths_with_units(sk: &Sketch, doc: &solidcraft_doc::Document, p: &Value, cm
     };
     let mut out = p.clone();
     for (second, key, k, row) in [(false, "spacing", "1", rows[0]), (true, "spacing2", "2", rows[1])] {
-        if let Some(given) = p.get(key)
+        // A spacing or a list the direction's distance type doesn't use is dropped, so it is not read.
+        let given = format!("distance{k}");
+        let distance =
+            if p.get(&given).is_some() { pattern_distance_param(p, &given, cmd)? } else { row.map(|row| row.distance).unwrap_or_default() };
+        if distance.uses_spacing()
+            && let Some(given) = p.get(key)
             && let Some(text) = written(key, given, spacing(second, key))?
         {
             out[key] = text;
@@ -466,7 +471,8 @@ fn lengths_with_units(sk: &Sketch, doc: &solidcraft_doc::Document, p: &Value, cm
         {
             out[&extent] = text;
         }
-        for (i, given) in p.get(&list).and_then(Value::as_array).into_iter().flatten().enumerate() {
+        let gaps = p.get(&list).filter(|_| distance.uses_list()).and_then(Value::as_array);
+        for (i, given) in gaps.into_iter().flatten().enumerate() {
             if let Some(text) = written(&list, given, row.and_then(|row| row.spacing_list.get(i)).map(String::as_str))? {
                 out[&list][i] = text;
             }
