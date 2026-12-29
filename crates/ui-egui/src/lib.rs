@@ -3440,16 +3440,6 @@ impl SolveApp {
                     // A script can cut a model sketch beside an open drawing, where Undo is the drawing's.
                     self.status_undo = self.session.history_part().is_none() || self.session.sheet_sketching();
                 }
-                if matches!(id, "sketch.trim" | "sketch.trim.path" | "sketch.break") && v.get("dry_run").and_then(Value::as_bool) != Some(true) {
-                    // A frame member, flange or hem that keeps one piece of the line is shorter now
-                    // (#42978, #43215). The reply's other warnings are said elsewhere. Shown as built:
-                    // it carries names, which can be any text.
-                    let said = v.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-                    for warning in said.filter(|w| w.contains(solidcraft_engine::cmd::STANDS_ONLY_ON)) {
-                        self.set_localized_status(warning.to_string(), false);
-                        self.status_undo = self.session.history_part().is_none() || self.session.sheet_sketching();
-                    }
-                }
                 if matches!(id, "parameters.change" | "sketch.pattern.rectangular" | "sketch.pattern.circular")
                     && let Some(lost) = v.get("lost_with_copies").and_then(Value::as_array).filter(|lost| !lost.is_empty())
                 {
