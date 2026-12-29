@@ -27,8 +27,7 @@
 //!   an angle from the sketch's own axes, arc sweeps and other dimension kinds, distances from a circle's centre, counts
 //!   of like features, a basic dimension with a tolerance, and a fit between two classes.
 
-use cad_geom::affine::{PARALLEL_ANGLE, directions_parallel};
-use cad_geom::vec_geom::{line_point_distance, line_segment_distance};
+use cad_geom::vec_geom::line_point_distance;
 use cad_values::Vec3;
 use solidcraft_doc::ModelBody;
 use solidcraft_doc::annotations::{AnnotationPlane, Annotations, ModelControls, annotated_face};
@@ -45,8 +44,8 @@ use solidcraft_sketch::{Constraint, ConstraintKind, CurveKind, DimensionRole, Di
 /// How far a Ø or R dimension's saved model point may lie off its face and still find it, mm.
 const ON_FACE: f64 = 1e-4;
 
-/// How far a distance on a plane and that between its ends on the model may differ and still be one, mm, where the
-/// model itself is no looser ([`place`]).
+/// How far a distance on a plane and that between its ends on the model may differ and still be one, mm: what a STEP
+/// file says two of its points may be apart and be one.
 const SAME_LENGTH: f64 = 2e-5;
 
 /// What a STEP export with PMI wrote, and what it could not.
@@ -398,61 +397,68 @@ fn dimension(bodies: &[&ModelBody], plane: &AnnotationPlane, c: &Constraint) -> 
 /// What a distance's end is on the model, as the file names it.
 enum Place {
     Corner(Vec3),
-    /// A straight edge, by its ends: the file names the edge, which goes no farther.
-    Edge(Vec3, Vec3),
-    /// The axis of a hole or boss, which has no ends.
-    Axis {
+    /// The line of a straight edge, with the edge's ends, or a cylinder's axis, which has none.
+    Line {
         at: Vec3,
         along: Vec3,
+        ends: Option<[Vec3; 2]>,
     },
 }
 
-/// Where `item` is, and how closely the model has it there, mm: as its corner or edge says, or its body.
-fn place(bodies: &[&ModelBody], item: &PmiItem) -> Option<(Place, f64)> {
-    let body = |index: usize| bodies.get(index).map(|b| &b.body);
-    let (place, body, own) = match item {
-        PmiItem::Vertex(v) => {
-            let body = body(v.body)?;
-            (Place::Corner(body.vertex_point(v.vertex)?), body, body.vertex_tolerance(v.vertex))
-        }
+fn place(bodies: &[&ModelBody], item: &PmiItem) -> Option<Place> {
+    Some(match item {
+        PmiItem::Vertex(v) => Place::Corner(bodies.get(v.body)?.body.vertex_point(v.vertex)?),
         PmiItem::Edge(e) => {
-            let body = body(e.body)?;
-            let line = body.edge_line(e.edge)?;
-            (Place::Edge(line.start, line.end), body, body.edge_tolerance(e.edge))
+            let line = bodies.get(e.body)?.body.edge_line(e.edge)?;
+            Place::Line { at: line.start, along: line.direction, ends: Some([line.start, line.end]) }
         }
         PmiItem::Centre(f) => {
-            let body = body(f.body)?;
-            let FaceSurface::Cylinder { origin, axis, .. } = solidcraft_kernel::face_surface(body, f.face)? else { return None };
-            (Place::Axis { at: origin, along: axis.vec() }, body, None)
+            let FaceSurface::Cylinder { origin, axis, .. } = solidcraft_kernel::face_surface(&bodies.get(f.body)?.body, f.face)? else {
+                return None;
+            };
+            Place::Line { at: origin, along: axis.vec(), ends: None }
         }
         PmiItem::Face(_) => return None,
-    };
-    let loose = own.filter(|t| t.is_finite()).map_or(body.tolerance(), |own| own.max(body.tolerance()));
-    Some((place, loose))
+    })
 }
 
 /// How far apart `from` and `to`, the two ends of a distance, are on the model when that is not `value`: the
 /// dimension runs one way only, or its ends lie at different depths of its plane, and a file that gives it between
-/// them would say that they are `value` apart. An edge ends where it does: a corner past its end is as far from it as
-/// from that end. `None` when they are `value` apart, or where it isn't told: for an end that is no corner, straight
-/// edge or axis, and between two edges, which a dimension is put on for the faces they bound.
+/// them would say that they are `value` apart. `None` when they are, or where it isn't told: for an end that is no
+/// corner, straight edge or axis, and between two edges, which a dimension is put on for the faces they bound.
 ///
 /// Both are read where the export has them, so it is the same wherever their part stands.
 fn apart_otherwise(bodies: &[&ModelBody], from: &PmiItem, to: &PmiItem, value: f64) -> Option<f64> {
-    let ((from, from_loose), (to, to_loose)) = (place(bodies, from)?, place(bodies, to)?);
-    let apart = match (from, to) {
-        (Place::Corner(a), Place::Corner(b)) => a.dist(b),
-        (Place::Corner(p), Place::Edge(a, b)) | (Place::Edge(a, b), Place::Corner(p)) => p.dist_to_segment(a, b),
-        (Place::Corner(p), Place::Axis { at, along }) | (Place::Axis { at, along }, Place::Corner(p)) => line_point_distance(at, along, p),
-        (Place::Edge(a, b), Place::Axis { at, along }) | (Place::Axis { at, along }, Place::Edge(a, b)) => line_segment_distance(at, along, a, b),
-        // Both holes show as circles on one plane, so their axes run alike; axes that do not have no one distance.
-        (Place::Axis { at, along }, Place::Axis { at: other, along: way }) if directions_parallel(along.into(), way.into(), PARALLEL_ANGLE) => {
-            line_point_distance(at, along, other)
-        }
-        (Place::Axis { .. }, Place::Axis { .. }) | (Place::Edge(..), Place::Edge(..)) => return None,
+    if matches!((from, to), (PmiItem::Edge(_), PmiItem::Edge(_))) {
+        return None;
+    }
+    // To an edge: to its line, or to its nearer end where the foot lies past it.
+    let to_line = |p: Vec3, at: Vec3, along: Vec3, ends: Option<[Vec3; 2]>| {
+        let past = ends.into_iter().flatten().map(move |end| end.dist(p));
+        std::iter::once(line_point_distance(at, along, p)).chain(past).collect::<Vec<f64>>()
     };
-    let near = from_loose.max(to_loose).max(SAME_LENGTH);
-    (apart.is_finite() && (apart - value).abs() > near).then_some(apart)
+    let gaps = match (place(bodies, from)?, place(bodies, to)?) {
+        (Place::Corner(a), Place::Corner(b)) => vec![a.dist(b)],
+        (Place::Corner(p), Place::Line { at, along, ends }) | (Place::Line { at, along, ends }, Place::Corner(p)) => to_line(p, at, along, ends),
+        (Place::Line { at: p, along: u, ends }, Place::Line { at: q, along: v, ends: other }) => {
+            let lines = match solidcraft_kernel::lines::line_line_closest(p.into(), u.into(), q.into(), v.into()) {
+                Some((t, s)) => (p + u * t).dist(q + v * s),
+                None => line_point_distance(p, u, q),
+            };
+            let ends = ends.into_iter().flatten().map(|end| line_point_distance(q, v, end));
+            let other = other.into_iter().flatten().map(|end| line_point_distance(p, u, end));
+            std::iter::once(lines).chain(ends).chain(other).collect()
+        }
+    };
+    let own = |item: &PmiItem| match item {
+        PmiItem::Vertex(v) => bodies.get(v.body),
+        PmiItem::Edge(e) => bodies.get(e.body),
+        PmiItem::Face(f) | PmiItem::Centre(f) => bodies.get(f.body),
+    };
+    // Two points of a body that are this near are one.
+    let near = own(from)?.body.tolerance().max(own(to)?.body.tolerance()).max(SAME_LENGTH);
+    let apart = *gaps.first()?;
+    (apart.is_finite() && gaps.iter().all(|gap| (gap - value).abs() > near)).then_some(apart)
 }
 
 /// An ISO 286 class (`H7`, `js6`) split into its deviation letters and its grade.
