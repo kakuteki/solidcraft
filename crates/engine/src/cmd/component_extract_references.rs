@@ -71,7 +71,7 @@ impl<'a> InPlace<'a> {
     }
 }
 
-impl BuiltAnew for InPlace<'_> {
+impl<'a> BuiltAnew for InPlace<'a> {
     fn world(&self) -> &ModelState {
         self.world
     }
