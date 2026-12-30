@@ -42397,13 +42397,20 @@ impl CutSplit {
         }
     }
 
+    /// Every name the note holds: each split body's, then its pieces'.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &String> {
+        self.0.iter().flat_map(|(base, pieces)| std::iter::once(base).chain(pieces))
+    }
+
     /// What the cut says: the piece that kept the body's name and the ones named `<name> (n)`,
     /// with their volumes.
     fn note(&self, cut: &ModelState) -> String {
+        // Looked up through one index: a cut can leave thousands of pieces among as many bodies.
+        let bodies = cut.bodies_by_name();
         let volume = |name: &str| {
             #[cfg(test)]
             cost_tests::count(|c| c.measures += 1);
-            cut.body(name).and_then(|b| b.body.volume_at(0.0)).map_or_else(|| "?".to_string(), |v| format!("{} mm³", v.round()))
+            bodies.get(name).and_then(|b| b.body.volume_at(0.0)).map_or_else(|| "?".to_string(), |v| format!("{} mm³", v.round()))
         };
         self.0
             .iter()
