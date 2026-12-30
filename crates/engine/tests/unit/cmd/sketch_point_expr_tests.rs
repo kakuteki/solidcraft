@@ -177,6 +177,43 @@ fn a_coordinate_definition_reads_bare_numbers_as_the_coordinate_does() {
     }
 }
 
+/// One name for a coordinate and a size of the same circle: `size = 5 mm` is one length in an inch
+/// design too, and so is `size = 1`, an inch in both. A text that is another length in each place
+/// (`1/4`, in mm and in inches) is two values.
+#[test]
+fn a_coordinate_and_a_size_may_define_one_parameter_of_the_same_length() {
+    for (units, text, mm) in [("mm", "size = 5 mm", 5.0), ("in", "size = 5 mm", 5.0), ("in", "size = 1", 25.4)] {
+        for (key, share) in [("radius", 1.0), ("diameter", 0.5)] {
+            let mut s = crate::session();
+            run(&mut s, "document.units", json!({"units": units}));
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+            let mut p = json!({"center": [text, 0]});
+            p[key] = json!(text);
+            let out = run(&mut s, "sketch.circle.center", p);
+            assert_eq!(out["definitions"].as_array().map(Vec::len), Some(1), "{units} {key}: {out}");
+            run(&mut s, "sketch.finish", json!({}));
+            let placed = |s: &Session| {
+                let state = s.model.state();
+                let sketch = &state.sketch(s.doc.find_feature("S").unwrap().id).unwrap().sketch;
+                let solidcraft_sketch::CurveKind::Circle { c, r } = sketch.curves[0].kind else { panic!("a circle") };
+                (sketch.points[c].pos.x, r)
+            };
+            let near = |got: (f64, f64), want: (f64, f64)| (got.0 - want.0).abs() < 1e-6 && (got.1 - want.1).abs() < 1e-6;
+            assert!(near(placed(&s), (mm, mm * share)), "{units} {key} {text}: {:?}", placed(&s));
+            run(&mut s, "parameters.change", json!({"name": "size", "expression": "8 mm"}));
+            no_trouble(&s);
+            assert!(near(placed(&s), (8.0, 8.0 * share)), "{units} {key} {text}: {:?}", placed(&s));
+        }
+    }
+    let mut s = crate::session();
+    run(&mut s, "document.units", json!({"units": "in"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+    let before = s.doc.to_json();
+    let e = s.execute("sketch.circle.center", &json!({"center": ["size = 1/4", 0], "radius": "size = 1/4"})).unwrap_err().to_string();
+    assert!(e.contains("defined twice"), "{e}");
+    assert_eq!(s.doc.to_json(), before);
+}
+
 /// #44118: a design saved with `x = w / 2` as a point's text, and no `x`, keeps it: the point follows
 /// `w`, and a value named in another command leaves it alone, also when an `x` was made since.
 #[test]
