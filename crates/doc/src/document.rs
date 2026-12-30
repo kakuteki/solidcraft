@@ -9998,9 +9998,6 @@ impl Document {
                 *drawing = std::sync::Arc::new(renamed);
             }
         }
-        if !self.annotations.planes.is_empty() {
-            self.annotations.rename_bodies(&pairs.iter().map(|&(old, new)| (old.to_string(), new.to_string())).collect());
-        }
         for &(old, _) in pairs {
             if is_counted_body_name(old) {
                 self.reserved_body_names.insert(old.to_string());
