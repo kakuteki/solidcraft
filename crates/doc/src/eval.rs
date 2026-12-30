@@ -42353,14 +42353,20 @@ fn eval_feature(
 /// named `<name> (n)`, said with their volumes ([`CutSplit::note`]). A script that targets the
 /// body by name then notices which piece it works on. None when no body of `before` was split.
 fn cut_split_note(before: &[String], st: &ModelState) -> Option<CutSplit> {
-    let added: Vec<&ModelBody> = st.bodies.iter().filter(|b| !before.contains(&b.name)).collect();
+    // Each new body with the one it was split off, which its name need not tell: a piece renamed since has
+    // a name of its own, and one of `Part (1)` is named as if it were `Part`'s too.
+    let split_off = |b: &ModelBody| b.split_from.clone().filter(|from| before.contains(from));
+    let added: Vec<(&ModelBody, Option<String>)> = st.bodies.iter().filter(|b| !before.contains(&b.name)).map(|b| (b, split_off(b))).collect();
     let splits: Vec<(String, Vec<String>)> = before
         .iter()
         .filter_map(|base| {
-            // A piece renamed since has a name of its own, and says what it was split off.
             let prefix = format!("{base} (");
-            let piece = |b: &&ModelBody| b.name.starts_with(&prefix) || b.split_from.as_deref() == Some(base.as_str());
-            let pieces: Vec<String> = st.body(base).into_iter().chain(added.iter().copied().filter(piece)).map(|b| b.name.clone()).collect();
+            let piece = |(b, from): &(&ModelBody, Option<String>)| match from {
+                Some(from) => from == base,
+                None => b.name.starts_with(&prefix),
+            };
+            let new = added.iter().filter(|added| piece(added)).map(|(b, _)| *b);
+            let pieces: Vec<String> = st.body(base).into_iter().chain(new).map(|b| b.name.clone()).collect();
             (pieces.len() > 1).then(|| (base.clone(), pieces))
         })
         .collect();
