@@ -44,8 +44,6 @@ struct Pending {
 struct Found {
     units: String,
     defs: Vec<Pending>,
-    /// Definitions met again with the same text and another unit: right when that is one length.
-    again: Vec<Pending>,
     problem: Option<String>,
 }
 
@@ -76,9 +74,8 @@ impl Found {
         match self.defs.iter().find(|d| d.name == name) {
             // The same definition in two places (one typed value a command stores twice).
             Some(d) if d.expression == expression && d.unit == unit => {}
-            Some(d) if d.expression == expression => self.again.push(Pending { name: name.clone(), expression, unit }),
             Some(_) => {
-                self.problem.get_or_insert_with(|| defined_twice(&name));
+                self.problem.get_or_insert_with(|| format!("`{name}` is defined twice with different values"));
                 return;
             }
             None => self.defs.push(Pending { name: name.clone(), expression, unit }),
@@ -95,10 +92,6 @@ impl Found {
         self.take(&mut text, reads);
         *e = text.into();
     }
-}
-
-fn defined_twice(name: &str) -> String {
-    format!("`{name}` is defined twice with different values")
 }
 
 /// The text of one coordinate of a sketch point.
@@ -179,7 +172,7 @@ impl Document {
             return Err(DocError::Invalid(format!("a configuration cell cannot define the parameter `{other}`: add it in Parameters first")));
         }
         let mut next = self.clone();
-        let mut found = Found { units: next.units.clone(), defs: Vec::new(), again: Vec::new(), problem: None };
+        let mut found = Found { units: next.units.clone(), defs: Vec::new(), problem: None };
         for p in next.params.iter_mut().filter(|p| p.model) {
             let unit = p.unit.clone();
             found.take(&mut p.expr, Reads::Unit(&unit));
@@ -269,13 +262,6 @@ impl Document {
         }
         if let Some(problem) = found.problem {
             return Err(DocError::Invalid(problem));
-        }
-        // A coordinate's `size = 5 mm` is noted in mm and a radius's in the design's unit: one length.
-        for d in &found.again {
-            let first = found.defs.iter().find(|first| first.name == d.name).and_then(|first| first.unit.as_deref());
-            if !first.zip(d.unit.as_deref()).is_some_and(|(a, b)| self.same_length(&d.expression, a, b)) {
-                return Err(DocError::Invalid(defined_twice(&d.name)));
-            }
         }
         if found.defs.is_empty() {
             return Ok(Vec::new());
