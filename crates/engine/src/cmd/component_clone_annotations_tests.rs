@@ -4,7 +4,7 @@ use crate::Session;
 use cad_values::Vec3;
 use serde_json::Value;
 use solidcraft_derive::json;
-use solidcraft_doc::annotations::{AnnotationPlane, ModelControls, PlaneSource};
+use solidcraft_doc::annotations::{AnnotationPlane, FlatnessCheck, ModelControls, PlaneSource};
 use solidcraft_geom::prelude::*;
 
 fn run(s: &mut Session, cmd: &str, p: Value) -> Value {
@@ -349,6 +349,121 @@ fn break_link_brings_the_history_in_where_a_note_has_no_room() {
         assert_eq!((s.doc.notes.iter().any(|n| n.text == "Deburr"), said), (arrives, !arrives), "{notes} notes: {reply}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The bodies that the planes, datums, frames, saved checks and dimensions of `component` name.
+fn named_bodies(s: &Session, component: u64) -> std::collections::BTreeSet<String> {
+    let mut named = std::collections::BTreeSet::new();
+    for plane in planes(s, component) {
+        if let PlaneSource::Face { face, .. } = &plane.on {
+            named.insert(face.body.clone());
+        }
+        let on = plane.datums.iter().map(|d| &d.controls).chain(plane.frames.iter().map(|f| &f.controls));
+        named.extend(on.filter_map(ModelControls::reference).map(|reference| reference.body().to_string()));
+        named.extend(plane.frames.iter().flat_map(|f| &f.checks).map(|check| check.face.body.clone()));
+        named.extend(plane.sketch.linked_bodies().into_iter().map(|body| body.to_string()));
+    }
+    named
+}
+
+/// A plate `P` in a component `Plate` with a hole, a plane for a view with its height, a datum and a frame on it, and a
+/// plane on its top with the width of the hole: the component, and 4 annotations.
+fn annotated_plate(s: &mut Session) -> u64 {
+    let (part, _) = plate(s, "Plate", "P", 0);
+    hole(s, part, "P");
+    let front = plane(s, part, "Front", json!({"view": "front"}));
+    let top = plane(s, part, "Top", json!({"face": [50, 20, 8]}));
+    dimension(s, front, "vertical", json!([{"vertex": [0, 0, 0], "body": "P"}, {"vertex": [0, 0, 8], "body": "P"}]));
+    dimension(s, top, "diameter", json!([{"edge": [26, 20, 8], "body": "P"}]));
+    datum(s, front, "A", json!({"edge": {"edge": [30, 0, 0]}}));
+    frame(s, front, "flatness", [50, 20, 8], &[]);
+    all_found(s, 4);
+    part
+}
+
+/// What is on a body follows it to its new name, a saved flatness check with its frame. A body that has the old name
+/// afterwards is another one. Undo gives the old name back.
+#[test]
+fn annotations_follow_a_body_to_its_new_name() {
+    let mut s = Session::default();
+    let part = annotated_plate(&mut s);
+    let standard = s.doc.annotations.standard_in_use(part, &s.doc.units);
+    let checked = |s: &Session| {
+        let plane = &planes(s, part)[0];
+        plane.frames[0].checks[0].matches_requirement(&plane.frames[0], standard)
+    };
+    for frame in s.doc_mut().annotations.planes.iter_mut().flat_map(|plane| &mut plane.frames) {
+        let ModelControls::Face { face, .. } = &frame.controls else { panic!("{frame:?}") };
+        frame.checks.push(FlatnessCheck {
+            face: face.clone(),
+            standard,
+            tolerance_mm: 0.05,
+            filters: Vec::new(),
+            points: 4,
+            point_uncertainty_mm: 0.0,
+            width_mm: 0.01,
+            fits: true,
+        });
+    }
+    assert!(checked(&s));
+    let before = s.doc.annotations.clone();
+    let sizes = [("Front".to_string(), "8".to_string()), ("Top".to_string(), "⌀12".to_string())];
+
+    run(&mut s, "body.rename", json!({"body": "P", "name": "Base"}));
+    assert_eq!(named_bodies(&s, part), ["Base".to_string()].into());
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 30, "corner": [0, 300, 0], "body_name": "P", "operation": "new"}));
+    all_found(&mut s, 4);
+    assert_eq!(measured(&mut s, part), sizes);
+    assert!(checked(&s));
+
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.annotations, before);
+    all_found(&mut s, 4);
+}
+
+/// A body of a linked design was renamed in the assembly. Break Link builds it under its own name and then gives it the
+/// one it has there: the annotations of the part inside, which come in with it, are on it.
+#[test]
+fn break_link_keeps_the_annotations_on_a_body_renamed_in_the_assembly() {
+    let dir = std::env::temp_dir().join(format!("solidcraft-annotation-rename-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("part.sc");
+    let mut part = Session::default();
+    annotated_plate(&mut part);
+    run(&mut part, "file.save", json!({"path": path}));
+    for name in ["P", "Base"] {
+        let mut s = Session::default();
+        let linked = run(&mut s, "component.insert_design", json!({"path": path, "name": "Part"}))["component"].as_u64().unwrap();
+        run(&mut s, "body.rename", json!({"body": "P", "name": name}));
+        let reply = run(&mut s, "component.break_link", json!({"component": linked}));
+        assert_eq!(reply["history"], true, "{name}: {reply}");
+        assert!(reply["notices"].as_array().is_none_or(Vec::is_empty), "{name}: {reply}");
+        all_found(&mut s, 4);
+        let inner = s.doc.annotations.planes[0].component;
+        assert_eq!(named_bodies(&s, inner), [name.to_string()].into());
+        let sizes = [("Front".to_string(), "8".to_string()), ("Top".to_string(), "⌀12".to_string())];
+        assert_eq!(measured(&mut s, inner), sizes, "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The trace of an origin plane is copied by whatever name it was projected, and so are all bodies of a feature of the
+/// part.
+#[test]
+fn a_copy_has_what_was_projected_from_an_origin_plane_or_a_feature() {
+    for of in [json!({"plane": "XZ"}), json!({"plane": "xz"}), json!({"plane": "front"}), json!({"plane": "Top"}), json!({"feature": "Slab"})] {
+        let mut s = Session::default();
+        let part = run(&mut s, "component.create", json!({"name": "Plate", "parent": 0, "grounded": false}))["component"].as_u64().unwrap();
+        run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 8, "body_name": "P", "operation": "new", "name": "Slab"}));
+        run(&mut s, "component.activate", json!({"component": 0}));
+        let side = plane(&mut s, part, "Side", json!({"view": "right"}));
+        run(&mut s, "sketch.project", json!({"sketch": side, "refs": [of.clone()]}));
+        let reply = run(&mut s, "component.paste_new", json!({"component": part, "translate": [0, 60, 0]}));
+        let [original, copy] = [part, reply["component"].as_u64().unwrap()].map(|c| planes(&s, c)[0].sketch.clone());
+        assert_eq!((original.links.len(), copy.links.len()), (1, 1), "{of}: {reply}");
+        assert_eq!(copy.curves.len(), original.curves.len(), "{of}");
+    }
 }
 
 /// The plate's height on a plane for a view, and the width of its hole on a plane on its top, each with a datum or a frame

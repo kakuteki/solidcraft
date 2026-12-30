@@ -731,9 +731,11 @@ fn check_link_copied(
         | L::OnSurface { sketch: id, .. }
         | L::ConstructionPoint { feature: id }
         | L::ConstructionAxis { feature: id }
-        | L::ConstructionPlane { feature: id } => ids.contains_key(id),
-        L::Axis { name } => matches!(name.as_str(), "X" | "Y" | "Z"),
-        L::Plane { name } => matches!(name.as_str(), "XY" | "XZ" | "YZ"),
+        | L::ConstructionPlane { feature: id }
+        | L::FeatureBodies { feature: id } => ids.contains_key(id),
+        // In any case, and an origin plane by any of its names, as they can be typed (`xz`, `front`).
+        L::Axis { name } => matches!(name.to_ascii_uppercase().as_str(), "X" | "Y" | "Z"),
+        L::Plane { name } => cad_values::Plane::named(name).is_some(),
         L::Intersection { a, b } => {
             check_link_copied(a, ids, bodies, depth + 1)?;
             check_link_copied(b, ids, bodies, depth + 1)?;
@@ -757,6 +759,47 @@ fn check_link_copied(
         L::ViewEdge { .. } => false,
     };
     if features_copied && source.bodies().iter().all(|body| bodies.contains_key(*body)) { Ok(()) } else { Err(outside_copy()) }
+}
+
+impl crate::annotations::Annotations {
+    /// Follow bodies that take other names: `bodies` has the new name of each by its old one. What is on a body names
+    /// it, and so do the faces of an imported one (`Part:face:3`).
+    pub(crate) fn rename_bodies(&mut self, bodies: &BTreeMap<String, String>) {
+        use crate::annotations::{ModelControls, PlaneSource};
+        let no_ids = BTreeMap::new();
+        let prefixes: Vec<String> = bodies.keys().map(|body| format!("{body}:face:")).collect();
+        let topology = |name: &mut String| {
+            if prefixes.iter().any(|prefix| name.contains(prefix.as_str())) {
+                *name = remap_topology(name, &no_ids, bodies);
+            }
+        };
+        let follow = |body: &mut String, name: &mut String| {
+            mapped_name(body, bodies);
+            topology(name);
+        };
+        for plane in &mut self.planes {
+            if let PlaneSource::Face { face, .. } = &mut plane.on {
+                follow(&mut face.body, &mut face.name);
+            }
+            // A saved flatness check holds for its frame while both name the same face.
+            for check in plane.frames.iter_mut().flat_map(|frame| &mut frame.checks) {
+                follow(&mut check.face.body, &mut check.face.name);
+            }
+            let datums = plane.datums.iter_mut().map(|datum| &mut datum.controls);
+            for controls in datums.chain(plane.frames.iter_mut().map(|frame| &mut frame.controls)) {
+                match controls {
+                    ModelControls::Face { face, .. } => follow(&mut face.body, &mut face.name),
+                    ModelControls::Edge { edge, .. } => follow(&mut edge.body, &mut edge.name),
+                    ModelControls::Dimension { .. } => {}
+                }
+            }
+            for link in &mut plane.sketch.links {
+                remap_link(&mut link.source, &no_ids, bodies, 0);
+                let names = link.face_name.iter_mut().chain(&mut link.edge_name).chain(&mut link.vertex_name);
+                names.chain(&mut link.curve_edges).chain(&mut link.omit_edges).for_each(topology);
+            }
+        }
+    }
 }
 
 pub(crate) fn remap_link(source: &mut solidcraft_sketch::LinkSource, ids: &BTreeMap<u64, u64>, bodies: &BTreeMap<String, String>, depth: usize) {
