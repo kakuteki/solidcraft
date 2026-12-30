@@ -1569,7 +1569,7 @@ pub(crate) fn request(d: &Dialog) -> Result<Value, String> {
 pub(crate) fn request_in_unit(s: &solidcraft_engine::Session, d: &Dialog) -> Result<Value, String> {
     let Kind::Weld(state) = &d.kind else { return request(d) };
     let unit = crate::length_input::unit(&s.doc);
-    if unit == "mm" {
+    if !unit.is_empty() {
         return request(d);
     }
     let written = |label: &str, text: &str| -> Result<Option<String>, String> {
