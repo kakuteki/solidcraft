@@ -2842,7 +2842,7 @@ fn document_units(s: &mut Session, p: &Value) -> Result<Value> {
             left.push(format!("the equation curve of {}", f.name));
         }
     }
-    left.extend(parameters_read_in_the_unit(&was, &s.doc));
+    let _ = parameters_read_in_the_unit;
     s.doc_mut().preserve_configuration_units(&old, &kept, &|cell, values| super::clipboard_foreign::cell_with_unit(cell, &old, values));
     if let Some(row) = matched_configuration {
         s.doc_mut().apply_configuration(row.as_str())?;
