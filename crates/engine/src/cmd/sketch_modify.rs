@@ -999,12 +999,11 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(done);
     }
     let sketch = if model_edit { Some(sketch_store::target(s, p, cmd)?) } else { None };
-    let on_lines = cut_notes::Watch::of(s, sketch);
     let (mut patterns, mut warnings) = (Vec::new(), Vec::new());
     let live_driven = measured_now(s);
     let (out, info) = edit(s, p, cmd, false, |sk, doc| {
         patterns.clone_from(&sk.patterns);
-        let whole = on_lines.sketch(sk, doc);
+        let pieces_watch = cut_notes::watch(sk, doc, sketch);
         let ci = live_curve_arg(sk, p, cmd)?;
         let ci = detach_linked(sk, ci, cmd)?;
         let (ci, released) = release_trim_offsets(sk, &mut TrimDoc::Edit(doc, sketch), live_driven.as_ref(), ci, at, cmd)?;
@@ -1016,7 +1015,7 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
             && let Some(pieces) = cut_pieces(sk, &cut, &before_ids)
         {
             doc.follow_split_curve(sketch, &cut, &pieces);
-            warnings = on_lines.follow(doc, whole.as_ref(), sk, &[(cut, pieces)]);
+            warnings = cut_notes::notes(doc, pieces_watch.as_ref(), sk, &[(cut, pieces)]);
         }
         follow_cut(doc, watch, sk);
         if model_edit {
@@ -1821,12 +1820,11 @@ fn trim_path_reply(s: &mut Session, p: &Value) -> Result<TrimPathResult> {
     }
     let model_edit = !s.sheet_sketching();
     let sketch = if model_edit { Some(sketch_store::target(s, p, cmd)?) } else { None };
-    let on_lines = cut_notes::Watch::of(s, sketch);
     let (mut patterns, mut warnings) = (Vec::new(), Vec::new());
     let live_driven = measured_now(s);
     let ((trimmed, removed, skipped), info) = edit(s, p, cmd, false, |sk, doc| {
         patterns.clone_from(&sk.patterns);
-        let whole = on_lines.sketch(sk, doc);
+        let pieces_watch = cut_notes::watch(sk, doc, sketch);
         let watch = connector_watch(sk, doc, sketch);
         let mut cuts = Vec::new();
         let before_ids = curve_ids(sk);
@@ -1840,7 +1838,7 @@ fn trim_path_reply(s: &mut Session, p: &Value) -> Result<TrimPathResult> {
             for gone in cuts.iter().flat_map(|(_, pieces)| pieces).filter(|p| !before_ids.contains(*p) && sk.curve_index(p).is_none()) {
                 doc.follow_split_curve(sketch, gone, &[]);
             }
-            warnings = on_lines.follow(doc, whole.as_ref(), sk, &cuts);
+            warnings = cut_notes::notes(doc, pieces_watch.as_ref(), sk, &cuts);
         }
         follow_cut(doc, watch, sk);
         if model_edit {
@@ -1945,12 +1943,11 @@ fn trim_path_preview(s: &Session, p: &Value, path: &[Vec2]) -> Result<Option<Tri
         return Ok(None);
     }
     let live_driven = measured_now(s);
-    let on_lines = cut_notes::Watch::of(s, Some(id));
     let preview = super::sketch::preview_edit(s, p, cmd, |sk, doc| {
-        let whole = on_lines.sketch(sk, doc);
+        let watch = cut_notes::watch(sk, doc, Some(id));
         let mut cuts = Vec::new();
         let trims = trim_along(sk, &mut TrimDoc::Preview(doc), live_driven.as_ref(), &mut cuts, path, cmd)?;
-        let notes = on_lines.preview(doc, whole.as_ref(), sk, &cuts);
+        let notes = cut_notes::notes(doc, watch.as_ref(), sk, &cuts);
         Ok(solve_reads_only(sk, &kept).then_some((trims, notes)))
     })?;
     Ok(preview.map(|(((trimmed, removed, skipped), warnings), info)| TrimPathResult {
@@ -2036,11 +2033,10 @@ fn break_cmd(s: &mut Session, p: &Value) -> Result<Value> {
         );
     }
     let sketch = if model_edit { Some(sketch_store::target(s, p, cmd)?) } else { None };
-    let on_lines = cut_notes::Watch::of(s, sketch);
     let (mut patterns, mut warnings) = (Vec::new(), Vec::new());
     let (out, info) = edit(s, p, cmd, false, |sk, doc| {
         patterns.clone_from(&sk.patterns);
-        let whole = on_lines.sketch(sk, doc);
+        let pieces_watch = cut_notes::watch(sk, doc, sketch);
         let ci = live_curve_arg(sk, p, cmd)?;
         let ci = detach_linked(sk, ci, cmd)?;
         let watch = connector_watch(sk, doc, sketch);
@@ -2217,7 +2213,7 @@ fn break_cmd(s: &mut Session, p: &Value) -> Result<Value> {
             && let Some(pieces) = cut_pieces(sk, &cut, &before_ids)
         {
             doc.follow_split_curve(sketch, &cut, &pieces);
-            warnings = on_lines.follow(doc, whole.as_ref(), sk, &[(cut, pieces)]);
+            warnings = cut_notes::notes(doc, pieces_watch.as_ref(), sk, &[(cut, pieces)]);
         }
         follow_cut(doc, watch, sk);
         Ok(ids_of(sk, &pieces))
