@@ -11574,7 +11574,7 @@ pub(crate) fn load_section_plane(app: &SolveApp, d: &mut Dialog, plane: Option<u
         && let Some(p) = app.session.saved_section_plane(saved, id)
         && let Some(p) = app.session.shown_section_planes(vec![p.clone()]).first()
     {
-        section::follow::restore(&app.session, d, saved, p);
+        section::follow::restore(d, saved, p);
     } else {
         section::follow::detach(d);
     }
@@ -11855,7 +11855,7 @@ pub fn edit_saved_section(app: &mut SolveApp, name: &str) {
     let Some(mut d) = app.dialog.take() else { return };
     if matches!(d.kind, Kind::Section { .. }) {
         section_from_geometry(&mut d, solidcraft_engine::SectionPlane { id: 0, origin: p.origin, normal: p.normal }, saved.hatch, None);
-        section::follow::restore(&app.session, &mut d, saved.id, p);
+        section::follow::restore(&mut d, saved.id, p);
         if let Some(t) = p.slice {
             set_section_slice(&mut d, t);
         }
@@ -13712,21 +13712,14 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
             // Save keeps it as a saved section of the design: the one opened, else the next
             // "Section N". It joins the planes on show, or moves the one opened.
             let name = d.extra.get("saved").and_then(Value::as_str).map_or_else(|| next_section_name(s), str::to_string);
-            // An emptied field is zero; the command refuses an empty text. The command reads a formula's
-            // bare numbers in mm; typed here they are in the design's unit.
-            let length = |label: &str, text: &str| {
-                let text = crate::length_input::or_zero(&s.doc, text, ValueKind::Length);
-                s.typed_length_text(&text).ok_or_else(|| {
-                    let unit = crate::length_input::unit(&s.doc);
-                    format!("{label}: write the unit of each length in `{text}`, as in `1 {unit}`")
-                })
-            };
-            let mut p = json!({"plane": plane, "offset": length("Distance", offset)?, "flip": flip, "hatch": hatch, "save": name});
+            // An emptied field is zero; the command refuses an empty text.
+            let length = |text: &str| crate::length_input::or_zero(&s.doc, text, ValueKind::Length);
+            let mut p = json!({"plane": plane, "offset": length(offset), "flip": flip, "hatch": hatch, "save": name});
             if !preview {
                 section::follow::params(app, d, cut, &mut p)?;
             }
             if *slice {
-                p["slice"] = json!(length("Thickness", thickness)?);
+                p["slice"] = json!(length(thickness));
                 p["flip"] = json!(false);
             }
             match edit {
