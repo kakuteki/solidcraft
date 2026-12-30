@@ -9949,7 +9949,8 @@ impl Document {
 
     /// Rename body `old` to `new` where the design keeps things by body name outside its
     /// features: materials, print faces, appearances, plastic rules, configuration columns, offsets, components and the
-    /// browser's groups and order, intended contacts, and drawing references. (The features are the rename command's to change.)
+    /// browser's groups and order, intended contacts, annotations, and drawing references. (The features are the rename
+    /// command's to change.)
     ///
     /// A name the design numbered (`Body1`) is not used again after the rename: the design's
     /// counter starts over at every evaluation, so without this a design that is evaluated
@@ -10016,6 +10017,9 @@ impl Document {
             if let Some(renamed) = crate::drawing::with_bodies_renamed(drawing, pairs) {
                 *drawing = std::sync::Arc::new(renamed);
             }
+        }
+        if !self.annotations.planes.is_empty() {
+            self.annotations.rename_bodies(&pairs.iter().map(|&(old, new)| (old.to_string(), new.to_string())).collect());
         }
         for &(old, _) in pairs {
             if is_counted_body_name(old) {

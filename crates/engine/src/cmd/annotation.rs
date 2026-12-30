@@ -965,3 +965,8 @@ pub(super) fn dimension_text(c: &solidcraft_sketch::Constraint, value: f64, scal
     let tolerance = c.tolerance.as_ref().map(|t| t.suffix(deg)).unwrap_or_default();
     format!("{count}{prefix}{number}{unit}{tolerance}")
 }
+
+#[cfg(test)]
+#[path = "annotation_rename_tests.rs"]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod rename_tests;
