@@ -120,15 +120,7 @@ pub(super) fn draw(s: &mut Session, p: &Value) -> Result<Value> {
         let evaluated = if on_sheet {
             crate::cmd::features::typed_value(&s.doc, rhs, kind)?
         } else {
-            let rhs = s.doc.with_design_unit(rhs, kind);
-            match kind {
-                // As its dimension will read it: `5/2` in an inch design is 2.5 in.
-                Kind::Length => {
-                    crate::cmd::features::typed(&rhs)?;
-                    solidcraft_doc::Document::eval_as_features(&s.doc.evaluation_values(), &rhs, kind)?
-                }
-                _ => crate::cmd::features::typed_value(&s.doc, &rhs, kind)?,
-            }
+            crate::cmd::features::typed_value(&s.doc, &s.doc.with_design_unit(rhs, kind), kind)?
         };
         if role == "length" {
             overall_length = Some(evaluated);
