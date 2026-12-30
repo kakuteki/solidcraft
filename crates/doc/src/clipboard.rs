@@ -734,8 +734,8 @@ fn check_link_copied(
         | L::ConstructionPlane { feature: id }
         | L::FeatureBodies { feature: id } => ids.contains_key(id),
         // In any case, and an origin plane by any of its names, as they can be typed (`xz`, `front`).
-        L::Axis { name } => matches!(name.to_ascii_uppercase().as_str(), "X" | "Y" | "Z"),
-        L::Plane { name } => cad_values::Plane::named(name).is_some(),
+        L::Axis { name } => matches!(name.as_str(), "X" | "Y" | "Z"),
+        L::Plane { name } => matches!(name.as_str(), "XY" | "XZ" | "YZ"),
         L::Intersection { a, b } => {
             check_link_copied(a, ids, bodies, depth + 1)?;
             check_link_copied(b, ids, bodies, depth + 1)?;
