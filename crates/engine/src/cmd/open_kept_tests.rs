@@ -3773,6 +3773,7 @@ fn an_opened_design_says_what_its_features_said_when_it_was_saved() {
     opened.execute("timeline.compute_all", &json!({})).unwrap();
     assert_eq!(said_by_features(&mut opened), said);
     let mut thinned = Session::opened((*s.doc).clone(), Some(&final_state_only(&saved)));
+    assert_eq!(thinned.model.last_recomputed, s.doc.features.len() - 1, "the last feature's state is taken from the file");
     assert_eq!(said_by_features(&mut thinned), said);
 
     // As a model saved before.
