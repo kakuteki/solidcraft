@@ -228,20 +228,6 @@ impl<'a> PickBody<'a> {
         held.is_kept() && self.bounds().is_some_and(|now| now.min.dist(held.min) <= reach && now.max.dist(held.max) <= reach)
     }
 
-    /// Whether the pick `p`, now at an end of its edge `edge`, may have been made there. Where edges meet,
-    /// the name can be of one and the feature built on another: such a pick stays as it is. In
-    /// the box it was made in, a point on a corner has the name it was given, and one that a change of the outline
-    /// brought there mostly another (#45351). A design saved before places were kept (0.77.0 and
-    /// older) can't tell: it builds as it did, until the edge is picked again.
-    fn picked_on_corner(&self, edge: usize, p: Vec3, held: Option<&EdgeRef>) -> bool {
-        if clear_of_ends(self.b, edge, p) {
-            return false;
-        }
-        let Some(held) = held.filter(|r| r.is_kept()) else { return true };
-        let named_here = || edge_names_at(self.b, &[p]).pop().and_then(|name| locate_edge(self.b, &name, p).ok());
-        self.in_its_box(held) && named_here().is_some_and(|hit| hit.edge == edge)
-    }
-
     /// Whether the body is as it was when an edge was picked at `p`, and an edge there still runs
     /// as `held` says.
     fn unchanged_at(&self, p: Vec3, held: &EdgeRef) -> bool {
@@ -312,7 +298,10 @@ pub(super) fn followed(bodies: &[&ModelBody], held: Held, picks: &[Position], do
                     go_on()?;
                     doubts.may_be_another(p, &hit);
                 }
-                off_corners(b.b, &hit, p, held.between_faces && !b.picked_on_corner(hit.edge, p, place))
+                // In a body that has not changed, a pick on a corner was made there. Where two edges
+                // meet, its name can be the one's and the edge built on the other: it stays so.
+                let made_there = || !clear_of_ends(b.b, hit.edge, p) && place.is_some_and(|r| b.in_its_box(r));
+                off_corners(b.b, &hit, p, held.between_faces && !made_there())
             }
             None => {
                 let still_there = |b: &PickBody| place.is_some_and(|r| b.unchanged_at(p, r)) || b.has_piece_at(p, name, place);
