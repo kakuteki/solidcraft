@@ -6670,6 +6670,7 @@ fn shell_trying_splits(
             Err(e) if !e.is_cancelled() => e,
             r => return r,
         };
+    eprintln!("PROBE  refused with the pieces joined, tried apart");
     if options.offset.distance >= 0.0 {
         return Err(refused);
     }
@@ -6718,6 +6719,7 @@ fn shell_trying_clearances(
         }
         r => return r,
     };
+    eprintln!("PROBE  refused at first ({splits:?}), tried with the seams turned clear");
     match shell_with_rim_clearance(kernel, original, options, faces, splits) {
         Ok(Ok(shell)) => Ok(shell),
         Err(e) if e.is_cancelled() => Err(e),

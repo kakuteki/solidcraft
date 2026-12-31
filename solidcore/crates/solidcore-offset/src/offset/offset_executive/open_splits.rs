@@ -97,6 +97,11 @@ pub(super) fn join(
     let mut tried: BTreeSet<FaceId> = BTreeSet::new();
     let mut changed = false;
     let before = crossings(k, source, open, wall)?;
+    let held: Vec<_> = before.iter().map(|m| (m.open, m.held)).collect();
+    eprintln!(
+        "PROBE  join: open {open:?} body tolerance {:e} before {held:?}",
+        source.tolerance()
+    );
     for met in &before {
         k.check_cancelled(OP)?;
         // a face tried with another wall or another piece is not tried again
@@ -124,7 +129,12 @@ pub(super) fn join(
         for (on, whole) in tries {
             k.check_cancelled(OP)?;
             let mut trial = source.clone_standing_for_self_keeping_definitions()?;
-            if !ignored(joined(k, &mut trial, open, on, whole, axis))?.unwrap_or(false) {
+            let made = joined(k, &mut trial, open, on, whole, axis);
+            match &made {
+                Ok(made) => eprintln!("PROBE   on {on:?} whole {whole}: {made}"),
+                Err(e) => eprintln!("PROBE   on {on:?} whole {whole}: error {e:?}"),
+            }
+            if !ignored(made)?.unwrap_or(false) {
                 continue;
             }
             let now: Vec<FaceId> = open
@@ -133,6 +143,11 @@ pub(super) fn join(
                 .filter(|&f| trial.face(f).is_ok())
                 .collect();
             let after = crossings(k, &mut trial, &now, wall)?;
+            let held: Vec<_> = after.iter().map(|m| (m.open, m.held)).collect();
+            eprintln!(
+                "PROBE    after {held:?}, improves {}",
+                improves(&before, &after, &pieces)
+            );
             if !improves(&before, &after, &pieces) {
                 continue;
             }
@@ -237,7 +252,16 @@ fn joined(
                 None => false,
             };
             if !same {
-                turn_seam(k, b, f, sphere.clone())?;
+                let domain = b.face(f)?.surface.as_ref().map(Surface::step_uv_domain);
+                let turned = turn_seam(k, b, f, sphere.clone());
+                eprintln!(
+                    "PROBE    {f:?} from {domain:?} to {:?}: {}",
+                    sphere.step_uv_domain(),
+                    turned
+                        .as_ref()
+                        .map_or_else(|e| format!("{e:?}"), |_| "turned".into())
+                );
+                turned?;
             }
         }
     }
@@ -251,12 +275,23 @@ fn joined(
     let mut others = bp1::edges(b, None)?;
     others.retain(|e| !edges.contains(e));
     let vertices = bp1::vertices(b, None)?;
-    p5::remove_topological_edges_and_vertices(k, b, Some(&others), Some(&vertices))?;
+    let removed = p5::remove_topological_edges_and_vertices(k, b, Some(&others), Some(&vertices));
+    let still = pieces.iter().filter(|&&f| b.face(f).is_ok()).count();
+    eprintln!(
+        "PROBE    {} edges out: {removed:?}, {still} faces left",
+        edges.len()
+    );
+    removed?;
     // an end goes where only two pieces of one curve are left at it, each with its own
     // parameters: a seam or a rim the splits cut
     for v in ends {
         if b.vertex(v).is_ok() {
-            p5::remove_topological_joins_between_curves(k, b, &[v])?;
+            let out = p5::remove_topological_joins_between_curves(k, b, &[v]);
+            eprintln!(
+                "PROBE    end {v:?} {out:?}, still there {}",
+                b.vertex(v).is_ok()
+            );
+            out?;
         }
     }
     b.refresh_cached_topology();
@@ -272,13 +307,25 @@ fn joined(
             }
         }
         let tolerance = b.face(f)?.tolerance;
-        check_face(k, b, f, tolerance, None, false)?;
+        let checked = check_face(k, b, f, tolerance, None, false);
+        eprintln!("PROBE    check {f:?} {checked:?}");
+        checked?;
     }
     let allowed = GROWTH * b.tolerance();
     let grown = b
         .edges()
         .iter()
         .any(|(e, r)| r.tolerance > tolerances.get(&e).map_or(allowed, |had| had.max(allowed)));
+    let most = b
+        .edges()
+        .iter()
+        .map(|(_, r)| r.tolerance)
+        .fold(0.0, f64::max);
+    eprintln!(
+        "PROBE    left {} of {}, grown {grown}: most {most:e}, allowed {allowed:e}",
+        left.len(),
+        pieces.len()
+    );
     Ok(left.len() < pieces.len() && !grown)
 }
 
@@ -296,6 +343,9 @@ fn whole_sphere(k: &Kernel, b: &Brep, face: FaceId) -> Result<Option<Surface>> {
     let SurfaceKind::Sphere(sphere) = surface.kind() else {
         return Ok(None);
     };
+    if std::env::var("SC_PROBE").is_ok_and(|mode| !mode.contains("whole")) {
+        return Ok(None);
+    }
     let covers = surface.step_uv_domain();
     let slack = k.tolerances.ang_tol_deg;
     let is_whole = covers.u_interval().length() >= 360.0 - slack

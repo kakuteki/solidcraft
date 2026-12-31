@@ -284,6 +284,9 @@ fn rim_pieces(
     face: FaceId,
     wall: FaceId,
 ) -> Result<BTreeSet<EdgeId>> {
+    if std::env::var("SC_PROBE").is_ok_and(|mode| !mode.contains("ring")) {
+        return Ok(BTreeSet::new());
+    }
     let mut walls = BTreeSet::from([wall]);
     let mut beside = Vec::new();
     for lu in eu::faceuse_loopuses(b, faceuse, false, None)? {

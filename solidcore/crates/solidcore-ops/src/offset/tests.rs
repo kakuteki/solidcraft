@@ -5915,6 +5915,30 @@ fn a_dome_in_more_pieces_or_on_a_split_wall_keeps_its_rim() {
     );
 }
 
+/// Not for main: the read-back cases each of four ways, every step of the join printed.
+#[test]
+fn probe_read_back_domes() {
+    all_fixes();
+    let cases = [
+        (0.0, 0.0, 0.0),
+        (35.0, 45.0, 0.0),
+        (35.0, 20.0, 0.0),
+        (0.0, 1.0, 0.0),
+        (35.0, 0.0, 0.05),
+        (35.0, 110.0, 0.0),
+    ];
+    for (turn, degrees, off) in cases {
+        for mode in ["none", "ring", "whole", "ring whole"] {
+            std::env::set_var("SC_PROBE", mode);
+            let b = dome_split(turned_pin(4.0, turn), upright_plane(degrees, off));
+            eprintln!("PROBE ==== side turned {turn}, split at {degrees}, {off} beside: {mode}");
+            let what = wrong_rim(&read_back(&b), 4.0, 2.0, 0);
+            eprintln!("PROBE RESULT turned {turn}, split {degrees}, {off}: {mode}: {what:?}");
+        }
+    }
+    std::env::remove_var("SC_PROBE");
+}
+
 /// Pins of random size, turned at random, their dome whole and split upright at a random place,
 /// with walls from a tenth to nine tenths of the radius: wherever the whole dome keeps its rim, the
 /// split one does (#36820).
