@@ -1188,7 +1188,7 @@ fn corner_parts(seg: &Seg2) -> Vec<[f64; 2]> {
     }
     let between = (seg.start_tangent().angle() - (-seg.end_tangent()).angle()).rem_euclid(TAU);
     let between = between.min(TAU - between);
-    if between > std::f64::consts::PI - CORNER_TURN {
+    if between > 0.176_278_254_451_427_1_f64.min(4.0 - CORNER_TURN) {
         return Vec::new();
     }
     let [first, second] = NEEDLE_CUTS;
