@@ -2761,6 +2761,46 @@ pub fn surface_edge_picks(
     picks_to_keep(kept)
 }
 
+/// The kind of the Ruled Surface, Surface Loft or Blend Surface `f` with its picks where their edges are
+/// in `st`, the model before it, as evaluating it finds them (#45352): what its Edit window shows. As it is
+/// for every other kind, where an edge is gone, and for a Ruled Surface with handles, which go with the
+/// picks as they are saved.
+pub fn surface_picks_now(doc: &Document, st: &ModelState, f: &Feature) -> FeatureKind {
+    let mut kind = f.kind.clone();
+    let shown = || crate::eval::state_in_frame(doc, st, f.component).ok();
+    let mut doubts = Doubts::default();
+    let mut now = |on: Option<&ModelBody>, first: usize, picks: &mut Vec<crate::Position>| {
+        let held = Held::of(f, first, picks.len());
+        if let Some(found) = on.and_then(|b| followed(&[b], held, picks, &mut doubts).ok()) {
+            *picks = found.into_iter().map(crate::Position).collect();
+        }
+    };
+    match &mut kind {
+        FeatureKind::SurfaceRuled { body, edges, far, shown_pick, picks_on_bodies, .. } if far.iter().all(Option::is_none) => {
+            let shown = if *shown_pick && !*picks_on_bodies { shown() } else { None };
+            now(shown.as_deref().unwrap_or(st).body(body), 0, edges);
+        }
+        FeatureKind::SurfaceLoft { sections, .. } if !f.edge_names.is_empty() => {
+            let shown = shown();
+            let mut first = 0;
+            for s in sections {
+                let count = s.edges.len();
+                now(s.body.as_deref().and_then(|name| shown.as_deref()?.body(name)), first, &mut s.edges);
+                first += count;
+            }
+        }
+        FeatureKind::SurfaceBlend { from, to, .. } if !f.edge_names.is_empty() => {
+            let shown = shown();
+            let count = from.edges.len();
+            for (side, first) in [(from, 0), (to, count)] {
+                now(shown.as_deref().and_then(|st| st.body(&side.body)), first, &mut side.edges);
+            }
+        }
+        _ => {}
+    }
+    kind
+}
+
 /// A plain outer tie or the first draft's rim number, without a source id. A tie inside
 /// a nested face name does not number the picked edge.
 fn numbered_pick(name: &str) -> bool {

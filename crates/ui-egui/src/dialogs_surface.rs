@@ -2563,15 +2563,15 @@ fn body_frame(s: &solidcraft_engine::Session, name: &str, frame: &Mat) -> Mat {
     s.placed_document().body_frames(&st).into_iter().find(|(world, ..)| world == name).map_or(*frame, |(.., m)| m)
 }
 
-/// `kind` with an extension's picks where their edges are in the model the window shows, before the
+/// The kind of `f` with its picked edges where they are in the model the window shows, before the
 /// feature: the stored points are where the edges were picked, which a change before it may have
-/// left on no edge or on another one (#38231).
-pub fn with_picks_now(s: &solidcraft_engine::Session, kind: &FeatureKind, edge_names: &[String]) -> FeatureKind {
-    let mut kind = kind.clone();
+/// left on no edge or on another one (#38231). For an extension, a ruled surface, a loft and a blend.
+pub fn with_picks_now(s: &solidcraft_engine::Session, f: &solidcraft_engine::doc::Feature) -> FeatureKind {
+    let mut kind = solidcraft_engine::doc::surface_picks_now(&s.doc, &s.model.state(), f);
     if let FeatureKind::SurfaceExtend { body, edges, picks_on_bodies: true, .. } = &mut kind
         && let Some(sheet) = s.model.state().body(body)
     {
-        *edges = solidcraft_engine::doc::extend_picks_now(sheet, edge_names, edges);
+        *edges = solidcraft_engine::doc::extend_picks_now(sheet, &f.edge_names, edges);
     }
     kind
 }

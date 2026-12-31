@@ -3548,6 +3548,51 @@ fn surface_extend_editor_keeps_the_edge_a_parameter_moved() {
     }
 }
 
+/// The same for a ruled surface and a surface loft from the back edge of a sheet, and a blend between two
+/// blocks, when the width W goes from 40: the saved points are then on a corner or on no edge (#45352).
+#[test]
+fn ruled_loft_and_blend_editors_keep_the_edges_a_parameter_moved() {
+    for (command, params) in [
+        ("surface.ruled", json!({"body": "A", "edges": [[20, 30, 0]], "distance": 8, "body_name": "Made"})),
+        ("surface.loft", json!({"sections": [{"body": "A", "edges": [[20, 30, 0]]}, {"body": "Q", "edges": [[20, 50, 5]]}], "body_name": "Made"})),
+        (
+            "surface.blend",
+            json!({"from": {"body": "B", "edges": [[20, 130, 10]]}, "to": {"body": "E", "edges": [[20, 160, 10]]}, "body_name": "Made"}),
+        ),
+    ] {
+        for width in ["20 mm", "15 mm"] {
+            let mut h = Harness::new();
+            h.app.run("parameters.add", json!({"name": "W", "expression": "40 mm"})).unwrap();
+            for (sketch, body, z, y) in [("S1", "A", 0, 0), ("S2", "Q", 5, 50)] {
+                h.app.run("sketch.create", json!({"plane": "XY", "offset": z, "name": sketch})).unwrap();
+                h.app.run("sketch.rectangle.two_point", json!({"p0": [0, y], "p1": ["W", y + 30]})).unwrap();
+                h.app.run("sketch.finish", json!({})).unwrap();
+                h.app.run("surface.patch", json!({"sketch": sketch, "body_name": body})).unwrap();
+            }
+            for (body, y) in [("B", 100), ("E", 160)] {
+                h.app
+                    .run("solid.box", json!({"corner": [0, y, 0], "length": "W", "width": 30, "height": 10, "operation": "new", "body_name": body}))
+                    .unwrap();
+            }
+            let id = h.app.run(command, params.clone()).unwrap()["feature"].as_u64().unwrap();
+            h.app.run("parameters.change", json!({"name": "W", "expression": width})).unwrap();
+            let made = |h: &mut Harness| {
+                let m = h.app.run("inspect.measure", json!({})).unwrap();
+                m["bodies"].as_array().unwrap().iter().find(|b| b["name"] == "Made").unwrap_or_else(|| panic!("{command}, {width}: {m}")).clone()
+            };
+            let before = made(&mut h);
+            h.app.edit_feature(id);
+            let commands = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap_or_else(|e| panic!("{command}, {width}: {e}"));
+            crate::dialogs::roll_marker(&mut h.app, None).unwrap();
+            for (name, sent) in commands {
+                h.app.run(&name, sent.clone()).unwrap_or_else(|e| panic!("{command}, {width}: {name} {sent}: {e:?}"));
+            }
+            let after = made(&mut h);
+            assert_eq!((&after["bbox"], &after["faces"]), (&before["bbox"], &before["faces"]), "{command}, {width}: OK without a change moved it");
+        }
+    }
+}
+
 /// Made higher than wide, the sheet gives its top edge's number to the right-hand edge, and an
 /// extension that holds its pick by that number, as releases up to 0.77.0 saved it, warns
 /// of it (#37158). The window shows the edge the extension uses, through its middle (100, 0, 70). OK takes the edge shown as picked, as picking it again would: the sheet, extended
