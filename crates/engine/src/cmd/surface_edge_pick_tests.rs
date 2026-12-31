@@ -206,6 +206,240 @@ fn an_extension_picked_where_two_faces_meet_the_rim_stays_on_the_rim() {
     }
 }
 
+/// #45352: a sheet A, W wide (40) and 30 deep, one Q as wide 20 behind it and 5 higher, and two blocks B
+/// and E as wide, 30 apart. Without the features.
+fn wide_parts() -> Session {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "W", "expression": "40 mm"}));
+    for (sketch, body, z, y) in [("S1", "A", 0, 0), ("S2", "Q", 5, 50)] {
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": sketch}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, y], "p1": ["W", y + 30]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "surface.patch", json!({"sketch": sketch, "body_name": body}));
+    }
+    for (body, y) in [("B", 100), ("E", 160)] {
+        run(&mut s, "solid.box", json!({"corner": [0, y, 0], "length": "W", "width": 30, "height": 10, "operation": "new", "body_name": body}));
+    }
+    s
+}
+
+/// The features of the issue on [`wide_parts`], each with its command, its parameters and its area for a
+/// millimetre of width: a strip 8 up from the back edge of A, a loft from there to the front edge of Q, and
+/// a blend between the facing top edges of the blocks.
+fn along_wide_edges() -> [(&'static str, &'static str, Value, f64); 3] {
+    [
+        ("Ruled", "surface.ruled", json!({"body": "A", "edges": [[20, 30, 0]], "distance": 8, "body_name": "Ruled", "name": "Ruled"}), 8.0),
+        (
+            "Loft",
+            "surface.loft",
+            json!({"sections": [{"body": "A", "edges": [[20, 30, 0]]}, {"body": "Q", "edges": [[20, 50, 5]]}], "body_name": "Loft", "name": "Loft"}),
+            425.0_f64.sqrt(),
+        ),
+        (
+            "Blend",
+            "surface.blend",
+            json!({"from": {"body": "B", "edges": [[20, 130, 10]]}, "to": {"body": "E", "edges": [[20, 160, 10]]}, "body_name": "Blend", "name": "Blend"}),
+            30.0,
+        ),
+    ]
+}
+
+fn assert_area(s: &mut Session, name: &str, want: f64, when: &str) {
+    let got = area_of(s, name);
+    assert!((got - want).abs() < 1e-4, "{name}, {when}: {got}, not {want}");
+}
+
+/// #45352: a ruled surface, a surface loft and a blend stay on the edges picked when their bodies change
+/// size. At 20 mm the picked points are on a corner, where each took the edge beside it (240, 515.04 and
+/// 732.91 mm2), and at 15 and 10 on no edge, where each failed.
+#[test]
+fn ruled_loft_and_blend_keep_their_edges_at_any_width() {
+    let mut s = wide_parts();
+    for (_, command, params, _) in along_wide_edges() {
+        run(&mut s, command, params);
+    }
+    for w in [40.0, 30.0, 20.0, 19.95, 15.0, 10.0, 200.0, 40.0] {
+        set(&mut s, "W", &format!("{w} mm"));
+        for (name, .., each) in along_wide_edges() {
+            assert_area(&mut s, name, w * each, &format!("{w} wide"));
+            assert_eq!(said(&mut s, name), "", "{name}, {w} wide");
+        }
+    }
+    // The names are kept by the body's features, not by what it is called.
+    for (body, name) in [("A", "Sheet"), ("B", "Block")] {
+        run(&mut s, "body.rename", json!({"body": body, "name": name}));
+    }
+    let mut again = saved_and_opened(&s, |_| {});
+    for s in [&mut s, &mut again] {
+        set(s, "W", "15 mm");
+        for (name, .., each) in along_wide_edges() {
+            assert_area(s, name, 15.0 * each, "renamed");
+        }
+    }
+}
+
+/// Several edges in one pick, in either order: a strip along the back and the right edge of A, and a loft
+/// from there to the same edges of a sheet 12 higher. Each point stays with its edge. (The loft, sampled,
+/// stands out by up to 0.13 at the corner.)
+#[test]
+fn chains_of_picked_edges_stay_on_their_edges() {
+    let mut s = wide_parts();
+    run(&mut s, "surface.ruled", json!({"body": "A", "edges": [[40, 15, 0], [20, 30, 0]], "distance": 8, "body_name": "Strip"}));
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 12], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "S3"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": ["W", 30]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "surface.patch", json!({"sketch": "S3", "body_name": "High"}));
+    let sections = [("A", 0), ("High", 12)].map(|(body, z)| json!({"body": body, "edges": [[20, 30, z], [40, 15, z]]}));
+    run(&mut s, "surface.loft", json!({"sections": sections, "body_name": "Wall"}));
+    for w in [40.0, 20.0, 15.0, 40.0] {
+        set(&mut s, "W", &format!("{w} mm"));
+        assert_area(&mut s, "Strip", 8.0 * (w + 30.0), &format!("{w} wide"));
+        assert_bounds(&mut s, "Strip", [0.0, 0.0, 0.0, w, 30.0, 8.0]);
+        let wall = bounds(&mut s, "Wall");
+        assert!(wall.iter().zip([0.0, 0.0, 0.0, w, 30.0, 12.0]).all(|(g, w)| (g - w).abs() < 0.2), "{w} wide: {wall:?}");
+    }
+}
+
+/// A loft from a sketch's curve to a body's edge: only the edge has a name, and it stays there.
+#[test]
+fn a_loft_from_a_sketch_to_an_edge_keeps_the_edge() {
+    let mut s = wide_parts();
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 50, 5], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "Line"}));
+    let line = run(&mut s, "sketch.line", json!({"points": [[0, 0], ["W", 0]]}))["created"]["curves"][0].clone();
+    run(&mut s, "sketch.finish", json!({}));
+    let sections = json!([{"sketch": "Line", "curves": [line]}, {"body": "A", "edges": [[20, 30, 0]]}]);
+    run(&mut s, "surface.loft", json!({"sections": sections, "body_name": "Mixed", "name": "Mixed"}));
+    assert_eq!(kept(&s, "Mixed").1.len(), 1);
+    for w in [40.0, 20.0, 15.0] {
+        set(&mut s, "W", &format!("{w} mm"));
+        assert_area(&mut s, "Mixed", w * 425.0_f64.sqrt(), &format!("{w} wide"));
+    }
+}
+
+/// An edit after the width changed: another field leaves the names; the saved point sent again is its
+/// pick's edge, on a corner (20) or on none (15), by `timeline.edit` and by OK in the window; a new point is
+/// a new pick.
+#[test]
+fn ruled_loft_and_blend_keep_their_edges_through_edits() {
+    for w in [20.0, 15.0] {
+        for (name, command, params, each) in along_wide_edges() {
+            let mut s = wide_parts();
+            run(&mut s, command, params.clone());
+            let had = kept(&s, name);
+            assert!(!had.1.is_empty() && had.0.len() == had.1.len() && had.1.iter().all(|n| !n.is_empty()), "{name}: {had:?}");
+            set(&mut s, "W", &format!("{w} mm"));
+            redefine(&mut s, name, command, &params);
+            assert_eq!(kept(&s, name), had, "{name}, redefined at {w}");
+            assert_area(&mut s, name, w * each, &format!("redefined at {w}"));
+            let picks = match name {
+                "Ruled" => json!({"edges": params["edges"]}),
+                "Loft" => {
+                    json!({"sections": s.doc.features.iter().find(|f| f.name == name).map(|f| serde_json::to_value(&f.kind).unwrap()["sections"].clone())})
+                }
+                _ => json!({"from": params["from"], "to": params["to"]}),
+            };
+            run(&mut s, "timeline.edit", json!({"feature": name, "set": picks}));
+            assert_eq!(kept(&s, name), had, "{name}, edited at {w}");
+            assert_area(&mut s, name, w * each, &format!("edited at {w}"));
+        }
+        // A strip widened, then moved to the front edge.
+        let mut s = wide_parts();
+        let (name, command, params, _) = along_wide_edges()[0].clone();
+        run(&mut s, command, params);
+        set(&mut s, "W", &format!("{w} mm"));
+        run(&mut s, "timeline.edit", json!({"feature": name, "set": {"distance": "10 mm"}}));
+        assert_area(&mut s, name, w * 10.0, "wider");
+        run(&mut s, "timeline.edit", json!({"feature": name, "set": {"edges": [[w / 2.0, 0, 0]]}}));
+        set(&mut s, "W", "40 mm");
+        assert_bounds(&mut s, name, [0.0, 0.0, 0.0, 40.0, 0.0, 10.0]);
+    }
+}
+
+/// An edge added to a strip after the width changed: the strip stays on the side it was, up, and on the edge
+/// it had, whose saved point is on no edge now. It keeps both at the next width.
+#[test]
+fn a_ruled_surface_keeps_its_side_when_an_edge_is_added_after_a_resize() {
+    let mut s = wide_parts();
+    let (name, command, params, _) = along_wide_edges()[0].clone();
+    run(&mut s, command, params);
+    set(&mut s, "W", "15 mm");
+    run(&mut s, "timeline.edit", json!({"feature": name, "set": {"edges": [[0, 15, 0], [20, 30, 0]]}}));
+    for w in [15.0, 40.0, 20.0] {
+        set(&mut s, "W", &format!("{w} mm"));
+        assert_area(&mut s, name, 8.0 * (w + 30.0), &format!("{w} wide"));
+        assert_bounds(&mut s, name, [0.0, 0.0, 0.0, w, 30.0, 8.0]);
+    }
+}
+
+/// An edge that is gone is said, and no other is taken for it: a strip on the free end of a sheet with two
+/// sides, when the second side goes.
+#[test]
+fn a_ruled_surface_whose_edge_is_gone_says_so() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "K"}));
+    let sides = run(&mut s, "sketch.line", json!({"points": [[0, 0], [20, 0], [20, 15]]}))["created"]["curves"].clone();
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "surface.extrude", json!({"sketch": "K", "curves": sides, "distance": 12, "body_name": "Bent", "name": "Bent"}));
+    run(&mut s, "surface.ruled", json!({"body": "Bent", "edges": [[20, 15, 6]], "distance": 5, "body_name": "Strip", "name": "Strip"}));
+    assert_area(&mut s, "Strip", 60.0, "as made");
+    let _ = s.execute("timeline.edit", &json!({"feature": "Bent", "set": {"curves": [sides[0]]}}));
+    let id = s.doc.features.iter().find(|f| f.name == "Strip").unwrap().id;
+    let error = s.model.result(id).and_then(|r| r.error.clone()).unwrap_or_default();
+    assert!(error.contains("the edge picked at [20, 15, 6] no longer exists; edit Strip and pick the edge again"), "{error}");
+}
+
+/// Copied and pasted with the bodies they are on, the three keep their edges on the copies.
+#[test]
+fn pasted_ruled_loft_and_blend_keep_their_edges() {
+    let mut s = wide_parts();
+    for (_, command, params, _) in along_wide_edges() {
+        run(&mut s, command, params);
+    }
+    let all: Vec<String> = s.doc.features.iter().map(|f| f.name.clone()).collect();
+    run(&mut s, "timeline.copy", json!({"features": all}));
+    run(&mut s, "timeline.paste", json!({"translate": [300, 0, 0]}));
+    for w in [40.0, 20.0, 15.0] {
+        set(&mut s, "W", &format!("{w} mm"));
+        for (name, .., each) in along_wide_edges() {
+            assert_area(&mut s, name, w * each, &format!("{w} wide"));
+            let copy = format!("{name} (2)");
+            assert_area(&mut s, &copy, w * each, &format!("{w} wide"));
+            assert!((bounds(&mut s, &copy)[0] - 300.0).abs() < 1e-6, "{copy}, {w} wide");
+        }
+    }
+}
+
+/// `ruled-loft-blend-0.78.0.sc`: the three features of the issue at 40 mm, saved by the 0.78.0 command line.
+/// It keeps no names, so it opens as it was, with nothing said, and builds what 0.78.0 does: right at 30 mm,
+/// and on the edges beside at 20. An edge picked anew has a name and stays.
+#[test]
+fn a_design_saved_by_0_78_0_with_ruled_loft_and_blend_builds_as_it_did() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/ruled-loft-blend-0.78.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    let recheck = s.settle_recheck(true).join(" ");
+    assert!(!recheck.contains("differently"), "{recheck}");
+    let holds = |s: &mut Session, want: [f64; 3]| {
+        for (body, want) in ["Strip", "Loft", "Bridge"].into_iter().zip(want) {
+            let got = area_of(s, body);
+            assert!((got - want).abs() < 1e-3, "{body}: {got}, not {want}");
+        }
+        for name in ["Ruled", "Across", "Blend"] {
+            assert_eq!((said(s, name).as_str(), kept(s, name)), ("", Default::default()), "{name}");
+        }
+    };
+    holds(&mut s, [320.0, 824.621, 1200.0]);
+    set(&mut s, "W", "30 mm");
+    holds(&mut s, [240.0, 618.466, 900.0]);
+    set(&mut s, "W", "20 mm");
+    holds(&mut s, [240.0, 515.036, 732.914]);
+    set(&mut s, "W", "40 mm");
+    holds(&mut s, [320.0, 824.621, 1200.0]);
+    run(&mut s, "timeline.edit", json!({"feature": "Ruled", "set": {"edges": [[20, 30, 0]]}}));
+    set(&mut s, "W", "20 mm");
+    assert_area(&mut s, "Strip", 160.0, "picked anew");
+}
+
 /// Wider than high, the edges are numbered left, bottom, top, right; higher than wide, bottom,
 /// left, right, top. So past 100 mm the top edge's number is the right-hand edge's. By its place
 /// around the rim the top edge is found, 100 by 140 and 10 mm above. A design saved that high with the
