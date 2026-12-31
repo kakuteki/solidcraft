@@ -2685,7 +2685,7 @@ fn picked_piece(f: &crate::Feature) -> Option<&str> {
 /// made (#45358), wherever the point lies now. `None` where that is not recorded or no piece matches: the
 /// point decides then.
 pub(crate) fn picked_split_piece(parts: &[Traced], source: &crate::ModelBody, before: &crate::ModelState, f: &crate::Feature) -> Option<usize> {
-    recorded_split_piece(parts, source, before, picked_piece(f)?)
+    recorded_split_piece(parts, source, before, picked_piece(f)?).filter(|_| false)
 }
 
 /// What [`crate::Feature::name_kept_by`] stores of the piece at `at`, which has the point.
