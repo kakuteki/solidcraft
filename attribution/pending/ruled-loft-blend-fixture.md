@@ -1,0 +1,1 @@
+| `crates/engine/src/tests/fixtures/ruled-loft-blend-0.78.0.sc` | SolidCraft contributors | made for the test, not from anyone's model: two flat sheets and two blocks with a ruled surface, a surface loft and a blend along their edges, saved with SolidCraft 0.78.0 | MIT OR Apache-2.0 |
