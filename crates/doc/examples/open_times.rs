@@ -46,7 +46,7 @@ fn design(drawings: usize, curves: usize, closed: bool, held: bool) -> String {
 }
 
 fn main() {
-    println!("{:<62} {:>6} {:>9} {:>6} {:>9}", "design", "MB", "read ms", "marked", "build ms");
+    println!("KCI {:<54} {:>6} {:>9} {:>6} {:>9}", "design", "MB", "read ms", "marked", "build ms");
     for (what, drawings, curves, closed, held, build) in [
         ("1 drawing of 100 open curves", 1, 100, false, false, true),
         ("4 drawings of 3,000 open curves", 4, 3000, false, false, true),
@@ -78,6 +78,6 @@ fn main() {
         } else {
             "-".into()
         };
-        println!("{what:<62} {:>6.1} {:>9.1} {marked:>6} {built:>9}", text.len() as f64 / 1e6, best * 1e3);
+        println!("KCI {what:<54} {:>6.1} {:>9.1} {marked:>6} {built:>9}", text.len() as f64 / 1e6, best * 1e3);
     }
 }
