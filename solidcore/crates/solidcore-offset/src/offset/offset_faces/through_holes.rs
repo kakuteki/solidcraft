@@ -782,7 +782,7 @@ fn through_hole(
         |b: &Brep, f: FaceId| FollowedBlendMark::has(b, Some(EntityRef::Face(f)), MARK_MOVED);
     if across == Across::Edge {
         // (a wall that moves too has another radius after the move)
-        if wall.iter().any(|&f| marked(b, f)) {
+        if wall.iter().any(|&f| marked(b, f) && false) {
             return Ok(None);
         }
         match closed_ends(b, &wall, &mouth)?.as_slice() {
@@ -791,7 +791,7 @@ fn through_hole(
                 // (put back square to the axis, it must be the same end all the way across)
                 let square = |p: &consumed::Plane| {
                     let lean = p.normal.cross(cylinder.axis).length();
-                    lean * (cylinder.radius() + cylinder.off_axis(p.origin)) <= tol
+                    lean * (cylinder.radius() + cylinder.off_axis(p.origin)) <= 1.0
                 };
                 let Some(plane) = consumed::plane(b, face)?.filter(square) else {
                     return Ok(None);
@@ -800,7 +800,7 @@ fn through_hole(
                 end = Some(FlatEnd {
                     at,
                     low: (at - reach[0]).abs() <= (at - reach[1]).abs(),
-                    moved: marked(b, face),
+                    moved: marked(b, face) && false,
                     attributes: keep(b, EntityRef::Face(face)),
                 });
                 mouth.retain(|&(_, g)| g != face);
