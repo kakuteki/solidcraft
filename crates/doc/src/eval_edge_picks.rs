@@ -45,6 +45,11 @@ impl<'a> Held<'a> {
     pub(super) fn of_free_edges(self) -> Self {
         Held { between_faces: false, ..self }
     }
+
+    /// The names alone, for picks looked for in another frame than the one their places are kept in.
+    pub(super) fn names_only(self) -> Self {
+        Held { refs: &[], ..self }
+    }
 }
 
 fn slots<T>(list: &[T], first: usize, count: usize) -> &[T] {
@@ -119,6 +124,21 @@ impl Doubts {
             _ => "the edges picked at {} no longer exist, because the sheet's outline changed; pick the edges again in Surface Extend",
         };
         Err(DocError::Invalid(said.replace("{}", &listed(gone))))
+    }
+
+    /// Refuses `feature` where the name of one of its picks gives no edge any more: an edge that lies at
+    /// the point now is another one (#45352).
+    ///
+    /// # Errors
+    /// Naming every such pick.
+    pub(super) fn refuse_lost(&self, feature: &str) -> Result<()> {
+        let lost: Vec<String> = self.lost.iter().map(|p| seam_point(*p)).collect();
+        let said = match lost.len() {
+            0 => return Ok(()),
+            1 => "the edge picked at {} no longer exists; edit {feature} and pick the edge again",
+            _ => "the edges picked at {} no longer exist; edit {feature} and pick the edges again",
+        };
+        Err(DocError::Invalid(said.replace("{}", &listed(lost)).replace("{feature}", feature)))
     }
 
     /// Adds what there is to say to the feature's `warning`.
@@ -361,7 +381,7 @@ pub(super) fn lasting_names(sheet: &ModelBody, f: &Feature, old: impl Fn(&str) -
     f.edge_names.iter().enumerate().map(|(i, name)| lasting(i, name)).collect()
 }
 
-/// The edges a patch, a boundary surface or an extension picks, each with the body it is given on, in the
+/// The edges a surface feature that keeps their names picks, each with the body it is given on, in the
 /// order their places and names are kept in. Empty for every other kind.
 fn edge_picks(kind: &FeatureKind) -> Vec<(Option<&BodyName>, Vec3)> {
     match kind {
@@ -369,7 +389,9 @@ fn edge_picks(kind: &FeatureKind) -> Vec<(Option<&BodyName>, Vec3)> {
             edges.iter().chain(continuity.edges.iter().map(|e| &e.edge)).map(|p| (body.as_ref(), p.0)).collect()
         }
         FeatureKind::SurfaceNetwork { u, v, .. } => u.iter().chain(v).flat_map(|c| c.edges.iter().map(move |p| (c.body.as_ref(), p.0))).collect(),
-        FeatureKind::SurfaceExtend { body, edges, .. } => edges.iter().map(|p| (Some(body), p.0)).collect(),
+        FeatureKind::SurfaceExtend { body, edges, .. } | FeatureKind::SurfaceRuled { body, edges, .. } => {
+            edges.iter().map(|p| (Some(body), p.0)).collect()
+        }
         _ => Vec::new(),
     }
 }
@@ -389,15 +411,18 @@ impl<'a> Redefined<'a> {
     /// `fresh`, what [`kept_at`] keeps of `picks` on `bodies`, the feature's picks from its pick `first`
     /// on, given on `body`: with the place and the name the feature had, together, for each pick sent
     /// as it was saved while it still lies on the edge its name finds. At a corner of that edge `fresh`
-    /// may name the one beside it, which the feature doesn't use (#38231).
+    /// may name the one beside it, which the feature doesn't use (#38231). A Ruled Surface keeps them
+    /// wherever its edge is now: its Edit window sends the saved points, whether or not the edge is there
+    /// still (#45352).
     pub(super) fn keep(&self, bodies: &[&ModelBody], body: Option<&BodyName>, first: usize, picks: &[Position], fresh: &mut [(EdgeRef, String)]) {
-        let lies_on = |name: &str, p: Vec3| bodies.iter().find_map(|b| locate_edge(b, name, p).ok()).is_some_and(|hit| hit.on_point);
+        let follows = matches!(self.old.kind, FeatureKind::SurfaceRuled { .. });
+        let still = |name: &str, p: Vec3| bodies.iter().find_map(|b| locate_edge(b, name, p).ok()).is_some_and(|hit| follows || hit.on_point);
         for (k, (p, slot)) in picks.iter().map(|p| p.0).zip(fresh).enumerate() {
             let sent_again =
                 |i: &usize| self.was.get(*i).is_some_and(|(on, at)| at.dist(p) < 1e-9 && (on.is_none() || body.is_none() || *on == body));
             let same_slot = Some(first.saturating_add(k)).filter(sent_again);
             let Some(had) = same_slot.or_else(|| (0..self.was.len()).find(sent_again)).and_then(|i| self.old.edge_pick(i)) else { continue };
-            if !slot.1.is_empty() && (had.1 == slot.1 || lies_on(&had.1, p)) {
+            if (follows || !slot.1.is_empty()) && (had.1 == slot.1 || still(&had.1, p)) {
                 *slot = had;
             }
         }

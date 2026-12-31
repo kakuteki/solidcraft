@@ -2130,12 +2130,27 @@ pub(super) fn eval(
                 RuledCorners::Round => kernel::RuledCorners::Round,
             };
             let placed = if *picks_on_bodies { Some(source_shown(doc, st, f, body)?) } else { None };
+            // The picks where their edges are now (#45352), looked for in the frame they are kept in.
+            let mut doubts = Doubts::default();
+            let now = {
+                let shown = if *shown_pick && !*picks_on_bodies { Some(crate::eval::state_in_frame(doc, st, f.component)?) } else { None };
+                match shown.as_deref().unwrap_or(st).body(body) {
+                    Some(on) => followed(&[on], Held::of(f, 0, edges.len()), edges, &mut doubts)?,
+                    None => crate::plain(edges),
+                }
+            };
+            doubts.refuse_lost(&f.name)?;
+            doubts.say(warning);
+            let now: Vec<crate::Position> = now.into_iter().map(crate::Position).collect();
             let shown = |points: &[crate::Position]| -> Vec<Vec3> { points.iter().map(|p| where_shown(placed.as_ref(), p.0)).collect() };
-            let chain_side = chain_side
-                .map(|s| (where_shown(placed.as_ref(), s.point.0), placed.as_ref().map_or(s.tangent.0, |m| crate::apply_vector(m, s.tangent.0))));
+            // The edge that keeps the strip's side is one of those picked: it goes with its pick.
+            let chain_side = chain_side.map(|s| {
+                let on = edges.iter().position(|p| p.0.dist(s.point.0) < 1e-9).and_then(|k| now.get(k)).map_or(s.point.0, |p| p.0);
+                (where_shown(placed.as_ref(), on), placed.as_ref().map_or(s.tangent.0, |m| crate::apply_vector(m, s.tangent.0)))
+            });
             let r = kernel::Ruled { distance: d, mode, flip: *flip, corners, face: face.map(|p| where_shown(placed.as_ref(), p.0)), chain_side };
             let handles: Vec<Option<Vec<Vec3>>> = far.iter().map(|h| h.as_ref().map(|pts| shown(pts))).collect();
-            let edges = shown(edges);
+            let edges = shown(&now);
             let notes = std::cell::RefCell::new(Vec::new());
             let made = from_shown(doc, st, f, *shown_pick, |st| {
                 let mb = st.body(body).ok_or_else(|| DocError::Unknown(format!("body `{body}`")))?;
@@ -2665,8 +2680,8 @@ fn patch_pick_bodies(st: &ModelState, first: usize) -> Vec<&ModelBody> {
     st.bodies.get(first).into_iter().chain(others).collect()
 }
 
-/// What a patch on a loop of edges, a boundary surface through edges or an extension keeps of the
-/// edges picked for it in `st` (the model before it), so they are found again when a change before
+/// What a surface feature along a body's edges (a patch on a loop of them, a boundary surface, an
+/// extension, a ruled surface) keeps of the edges picked for it in `st` (the model before it), so they are found again when a change before
 /// it moves them (#33103): where each is (`Feature::edge_refs`, #37158) and its name
 /// (`Feature::edge_names`), one of each a pick. A patch: its loop's edges, then the edges with a
 /// continuity of their own. A boundary surface: the edges of its U curves, then of its V curves.
@@ -2712,6 +2727,11 @@ pub fn surface_edge_picks(
         }
         // Only picks kept on the sheet itself: older ones are in the component's frame (#32918).
         FeatureKind::SurfaceExtend { body, edges, picks_on_bodies: true, .. } => keep(st.body(body).as_slice(), Some(body), edges),
+        // In the frame the picks are kept in, as the strip is built.
+        FeatureKind::SurfaceRuled { body, edges, shown_pick, picks_on_bodies, .. } => {
+            let shown = if *shown_pick && !*picks_on_bodies { crate::eval::state_in_frame(doc, st, component).ok() } else { None };
+            keep(shown.as_deref().unwrap_or(st).body(body).as_slice(), Some(body), edges);
+        }
         _ => {}
     }
     picks_to_keep(kept)
@@ -4503,16 +4523,26 @@ pub fn keep_ruled_chain_side(doc: &Document, st: &ModelState, before: &Feature, 
                     None => Some(v),
                 }
             };
-            let old_edges_m = old_edges.iter().map(|p| to_model_pt(old_placed.as_ref(), p.0)).collect::<Option<Vec<_>>>();
-            let new_edges_m = new_edges.iter().map(|p| to_model_pt(new_placed.as_ref(), p.0)).collect::<Option<Vec<_>>>();
-            let old_side_m =
-                old_side.and_then(|s| Some((to_model_pt(old_placed.as_ref(), s.point.0)?, to_model_vec(old_placed.as_ref(), s.tangent.0)?)));
+            // Each pick in the sheet's frame, where its edge is now (#45352).
+            let now = |f: &Feature, picks: &[crate::Position], placed: Option<&crate::Mat>| -> Option<Vec<Vec3>> {
+                let at: Vec<_> = picks.iter().map(|p| to_model_pt(placed, p.0).map(crate::Position)).collect::<Option<_>>()?;
+                followed(&[mb], Held::of(f, 0, at.len()).names_only(), &at, &mut Doubts::default()).ok()
+            };
+            let old_edges_m = now(before, old_edges, old_placed.as_ref());
+            let new_edges_m = now(after, new_edges, new_placed.as_ref());
+            // The edge that keeps the side is one of the picks, saved as its pick is.
+            let old_side_m = old_side.and_then(|s| {
+                let pick = old_edges.iter().position(|p| p.0.dist(s.point.0) < 1e-9);
+                let point = pick.and_then(|k| old_edges_m.as_ref()?.get(k).copied()).or_else(|| to_model_pt(old_placed.as_ref(), s.point.0))?;
+                Some((point, to_model_vec(old_placed.as_ref(), s.tangent.0)?))
+            });
             match (old_edges_m, new_edges_m) {
                 (Some(old_m), Some(new_m)) => match kernel::ruled_chain_edge_direction(&mb.body, &old_m, old_side_m, &new_m) {
                     Ok(Some((p_m, t_m))) => {
-                        let p_saved = new_placed.as_ref().map_or(p_m, |m| crate::apply_point(m, p_m));
+                        let pick = new_m.iter().position(|p| *p == p_m).and_then(|k| new_edges.get(k)).copied();
+                        let point = pick.unwrap_or_else(|| crate::Position(new_placed.as_ref().map_or(p_m, |m| crate::apply_point(m, p_m))));
                         let t_saved = new_placed.as_ref().map_or(t_m, |m| crate::apply_vector(m, t_m));
-                        Some(crate::RuledChainSide { point: crate::Position(p_saved), tangent: crate::Dir(t_saved) })
+                        Some(crate::RuledChainSide { point, tangent: crate::Dir(t_saved) })
                     }
                     _ => None,
                 },
