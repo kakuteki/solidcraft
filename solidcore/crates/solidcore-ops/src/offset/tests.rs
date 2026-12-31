@@ -5806,6 +5806,24 @@ fn wrong_rim(b: &Body, r: f64, t: f64, first: usize) -> Option<String> {
     (!right).then(|| format!("{count} pieces, {v}, not {want} (flat {flat}), {failures} failures"))
 }
 
+#[test]
+fn probe_the_join() {
+    all_fixes();
+    for (r, t, turn, degrees) in [
+        (4.0, 2.0, 0.0, 0.0),
+        (4.0, 2.0, 0.0, 45.0),
+        (4.0, 2.0, 35.0, 45.0),
+        (4.0, 2.0, 0.0, 90.0),
+        (4.0, 2.0, 35.0, 90.0),
+        (10.0, 5.1, 0.0, 0.0),
+        (10.0, 5.1, 0.0, 100.0),
+    ] {
+        eprintln!("PROBE ==== r {r} wall {t}, side turned {turn}, split at {degrees}");
+        let b = dome_split(turned_pin(r, turn), upright_plane(degrees, 0.0));
+        eprintln!("PROBE result: {:?}", wrong_rim(&b, r, t, 0));
+    }
+}
+
 /// The dome split upright through the axis and beside it, at angles all round, shells like the
 /// whole one (#36820). With the wall half the radius or more the inner side meets the ball as far
 /// from the edge as its pole is. The seams of the side and of the ball and the two ends of the

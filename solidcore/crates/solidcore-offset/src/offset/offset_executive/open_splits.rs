@@ -92,6 +92,16 @@ pub(super) fn join(
     let mut tried: BTreeSet<FaceId> = BTreeSet::new();
     let mut changed = false;
     let before = crossings(k, source, open, wall)?;
+    eprintln!(
+        "PROBE join: wall {wall}, open {open:?}, splits {:?}",
+        splits(k, source, open)?
+    );
+    for m in &before {
+        eprintln!(
+            "PROBE   before: open {:?} wall {:?} held {}",
+            m.open, m.wall, m.held
+        );
+    }
     for met in &before {
         k.check_cancelled(OP)?;
         // a face tried with another wall or another piece is not tried again
@@ -117,7 +127,9 @@ pub(super) fn join(
         for on in std::iter::once(met.open).chain(others) {
             k.check_cancelled(OP)?;
             let mut trial = source.clone_standing_for_self_keeping_definitions()?;
-            if !ignored(joined(k, &mut trial, open, on, axis))?.unwrap_or(false) {
+            let made = joined(k, &mut trial, open, on, axis);
+            eprintln!("PROBE   joined on {on:?}: {made:?}");
+            if !ignored(made)?.unwrap_or(false) {
                 continue;
             }
             let now: Vec<FaceId> = open
@@ -126,6 +138,12 @@ pub(super) fn join(
                 .filter(|&f| trial.face(f).is_ok())
                 .collect();
             let after = crossings(k, &mut trial, &now, wall)?;
+            for m in &after {
+                eprintln!(
+                    "PROBE   after: open {:?} wall {:?} held {}",
+                    m.open, m.wall, m.held
+                );
+            }
             if !improves(&before, &after, &pieces) {
                 continue;
             }
@@ -234,12 +252,52 @@ fn joined(
     let mut others = bp1::edges(b, None)?;
     others.retain(|e| !edges.contains(e));
     let vertices = bp1::vertices(b, None)?;
-    p5::remove_topological_edges_and_vertices(k, b, Some(&others), Some(&vertices))?;
+    let show = |b: &Brep, what: &str| {
+        eprintln!("PROBE     {what}");
+        for &f in &pieces {
+            let Ok(r) = b.face(f) else {
+                eprintln!("PROBE       {f:?} gone");
+                continue;
+            };
+            let step = r
+                .surface
+                .as_ref()
+                .map(crate::surface::surface::Surface::step_uv_domain);
+            eprintln!(
+                "PROBE       {f:?} tolerance {:e} ball's domain {step:?}",
+                r.tolerance
+            );
+            for (e, _) in b.edges().iter() {
+                let Ok(faces) = edge::faces(b, e, None) else {
+                    continue;
+                };
+                if !faces.contains(&f) {
+                    continue;
+                }
+                let at = |v: Option<crate::topology::VertexId>| {
+                    v.and_then(|v| b.vertex(v).ok()).map(|v| v.point)
+                };
+                let ends = edge::start_end_vertices(b, e).map(|(s, z)| (at(s), at(z)));
+                let tolerance = b.edge(e).map(|r| r.tolerance);
+                eprintln!("PROBE         {e:?} faces {faces:?} tolerance {tolerance:?} {ends:?}");
+            }
+        }
+    };
+    show(&*b, "before the edges go");
+    let removed = p5::remove_topological_edges_and_vertices(k, b, Some(&others), Some(&vertices));
+    eprintln!("PROBE     edges out: {removed:?}");
+    removed?;
+    show(&*b, "edges out");
     // an end goes where only two pieces of one curve are left at it, each with its own
     // parameters: a seam or a rim the splits cut
     for v in ends {
         if b.vertex(v).is_ok() {
-            p5::remove_topological_joins_between_curves(k, b, &[v])?;
+            let out = p5::remove_topological_joins_between_curves(k, b, &[v]);
+            eprintln!(
+                "PROBE     end {v:?} out: {out:?}, still there: {}",
+                b.vertex(v).is_ok()
+            );
+            out?;
         }
     }
     b.refresh_cached_topology();
@@ -255,13 +313,35 @@ fn joined(
             }
         }
         let tolerance = b.face(f)?.tolerance;
-        check_face(k, b, f, tolerance, None, false)?;
+        let checked = check_face(k, b, f, tolerance, None, false);
+        eprintln!(
+            "PROBE     check of {f:?}: {}",
+            if checked.is_ok() { "ok" } else { "refused" }
+        );
+        if let Err(e) = &checked {
+            eprintln!("PROBE       {e:?}");
+        }
+        checked?;
     }
     let allowed = GROWTH * b.tolerance();
     let grown = b
         .edges()
         .iter()
         .any(|(e, r)| r.tolerance > tolerances.get(&e).map_or(allowed, |had| had.max(allowed)));
+    for (e, r) in b.edges().iter() {
+        if r.tolerance > tolerances.get(&e).map_or(allowed, |had| had.max(allowed)) {
+            eprintln!(
+                "PROBE     {e:?} grown to {:e}, had {:?}, allowed {allowed:e}",
+                r.tolerance,
+                tolerances.get(&e)
+            );
+        }
+    }
+    eprintln!(
+        "PROBE     left {} of {}, grown {grown}",
+        left.len(),
+        pieces.len()
+    );
     Ok(left.len() < pieces.len() && !grown)
 }
 
