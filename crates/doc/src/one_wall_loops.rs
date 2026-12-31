@@ -90,6 +90,44 @@ fn was_strips(doc: &Document, sketch: &Feature) -> bool {
     strips
 }
 
+impl Document {
+    /// The sketches whose loops, kept in one wall ([`mark`]), can go in as two walls from now on
+    /// ([`Self::part_loop_walls`]): nothing of the design can stand on the one. Only sketches without
+    /// projections, extrusions, revolves and rounds follow, all that they pick has a name, and none is of such a wall.
+    /// A Fillet or Chamfer that is added asks, since it can't round the edge of one wall with itself (#45052).
+    pub fn free_loop_walls(&self) -> Vec<u64> {
+        let kept = |f: &Feature| matches!(&f.kind, FeatureKind::Sketch { sketch, .. } if sketch.one_wall_loops);
+        self.features.iter().filter(|f| kept(f) && self.nothing_stands_on(f)).map(|f| f.id).collect()
+    }
+
+    /// Have the walls of the loops of `sketches` meet at the corner.
+    pub fn part_loop_walls(&mut self, sketches: &[u64]) {
+        for id in sketches {
+            if let Some(FeatureKind::Sketch { sketch, .. }) = self.feature_mut(*id).map(|f| &mut f.kind) {
+                sketch.one_wall_loops = false;
+            }
+        }
+    }
+
+    fn nothing_stands_on(&self, sketch: &Feature) -> bool {
+        let named = |names: &[String], picks: usize| names.len() >= picks && names.iter().all(|n| !n.is_empty());
+        let told = |f: &Feature| match &f.kind {
+            FeatureKind::Sketch { sketch, .. } => sketch.links.is_empty(),
+            FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. } => true,
+            FeatureKind::Fillet { edges, .. } | FeatureKind::Chamfer { edges, .. } => named(&f.edge_names, edges.len()),
+            _ => false,
+        };
+        let told = |f: &Feature| told(f) && named(&f.face_names, f.kind.face_points().len());
+        if !self.features.iter().all(told) || !self.drawings.is_empty() {
+            return false;
+        }
+        let Some(texts) = texts_beside(self, sketch.id) else { return false };
+        // A point outside the timeline (a joint's, a note's) is on no wall that is known.
+        let points = |text: &String| ["\"point\":", "\"at\":"].iter().any(|key| text.contains(key));
+        !texts.last().is_some_and(points) && lone_pieces(sketch).iter().all(|curve| texts.iter().all(|text| named(text, curve).as_one.is_empty()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

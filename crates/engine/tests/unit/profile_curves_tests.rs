@@ -1325,6 +1325,39 @@ fn older_designs_with_something_on_a_closed_splines_one_wall_keep_it() {
     }
 }
 
+/// The drop as 0.78.0 saves it, with `more` done to it: one wall.
+fn drop_saved_before(more: &[(&str, Value)]) -> Session {
+    let mut s = closed_spline(&DROP, json!({}));
+    let mut design: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    design["format"] = json!("solidcraft/108");
+    design.as_object_mut().unwrap().remove("format_pending");
+    s = crate::session_new(solidcraft_doc::Document::from_json(&design.to_string()).unwrap());
+    same_bodies("one wall", &measured(&mut s), &[(4500.0, 3)]);
+    for (command, params) in more {
+        run(&mut s, command, params.clone());
+    }
+    s
+}
+
+/// The corner of a drop saved by 0.78.0 is rounded and chamfered where nothing stands on its one wall, which
+/// is two walls then, and one again after Undo. A colour on the wall keeps it one, and the round is refused.
+#[test]
+fn the_corner_of_an_older_closed_spline_is_rounded_where_nothing_stands_on_its_wall() {
+    let edges = json!([[100, 0, 5]]);
+    for (command, size, want) in [("solid.fillet", "radius", 4496.029838), ("solid.chamfer", "distance", 4499.192099)] {
+        let mut s = drop_saved_before(&[]);
+        let mut params = json!({"edges": edges});
+        params[size] = json!(0.5);
+        run(&mut s, command, params.clone());
+        same_bodies(command, &measured(&mut s), &[(want, 5)]);
+        run(&mut s, "edit.undo", json!({}));
+        same_bodies("undone", &measured(&mut s), &[(4500.0, 3)]);
+        let mut s = drop_saved_before(&[("appearance.assign", json!({"faces": [[137.8, 21.0, 5]], "color": "#ff0000"}))]);
+        assert!(s.execute(command, &params).is_err(), "{command}");
+        same_bodies("coloured", &measured(&mut s), &[(4500.0, 3)]);
+    }
+}
+
 /// The wall in one face, red, with the rim rounded, 0.5 mm, saved by 0.78.0: it stays as it was, with
 /// nothing said.
 #[test]

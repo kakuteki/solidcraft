@@ -1723,6 +1723,15 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
     }
     let mut kind = kind;
     reverse_construction(p, &mut kind)?;
+    // In a design saved before, the edge at the corner of a closed spline has one wall on both sides, which
+    // no round takes: two walls, where nothing stands on the one (#45052).
+    if matches!(kind, FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. }) && s.redefining.is_none() {
+        let free = s.doc.free_loop_walls();
+        if !free.is_empty() {
+            s.doc_mut().part_loop_walls(&free);
+            s.refresh();
+        }
+    }
     // The bodies before the feature, to say which ones it changed or removed.
     let before = s.model.state();
     let shown = shown_among_hidden(s, &before);
