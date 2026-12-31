@@ -1,8 +1,8 @@
 //! Which piece of a Split Body was picked by its point, in a design that doesn't say it yet (#45358).
 //!
-//! A split by planes made now stores the piece at the point ([`solidcraft_doc::split_pick_unrecorded`]), and that
-//! piece is the picked one from then on. A design an older build saved has the point alone. Its first edit can
-//! move the point into another piece, so the piece is stored before it, by the design as it is.
+//! A split made now stores the piece at the point ([`solidcraft_doc::split_pick_unrecorded`]), and that piece is
+//! the picked one from then on. A design an older build saved has the point alone. Its first edit can move the
+//! point into another piece, so the piece is stored before it, by the design as it is.
 
 use std::collections::BTreeSet;
 
@@ -13,14 +13,9 @@ use crate::Session;
 
 /// Store the picked pieces the design leaves open. It is no unsaved change and no undo step, and no body
 /// changes. The model a file keeps doesn't say which side of its tool a piece was on: for one from a file the
-/// design is evaluated here, once, from the first such split to the last. A split that is suppressed, rolled back
-/// or fails stays open.
+/// design is evaluated here, up to the last such split and once. A split that is suppressed, rolled back or
+/// fails stays open.
 pub(crate) fn settle(s: &mut Session) {
-    // In a run of edits that is evaluated at its end, the model is the one from before the run: it has the
-    // piece of a pick the run has edited since. What was open before the run is stored by now.
-    if s.deferred_dirty {
-        return;
-    }
     let marker = s.doc.marker.unwrap_or(usize::MAX);
     let open = |s: &Session| -> Vec<(usize, u64)> {
         let features = s.doc.features.iter().enumerate().take(marker);
@@ -44,8 +39,13 @@ pub(crate) fn settle(s: &mut Session) {
             None => unread.push((at, id)),
         }
     }
-    if let (Some((first, _)), Some((last, _))) = (unread.first(), unread.last()) {
-        let model = evaluated_between(s, *first, *last);
+    if let Some((last, _)) = unread.last() {
+        let mut doc = (*s.doc).clone();
+        doc.marker = Some(last + 1);
+        let mut model = solidcraft_doc::Model::new();
+        model.set_validation(s.validation());
+        model.take_last_imports(&s.model);
+        model.evaluate(&doc);
         if solidcraft_doc::progress::cancelled() {
             return;
         }
@@ -75,33 +75,13 @@ pub(crate) fn settle(s: &mut Session) {
     }
 }
 
-/// The design evaluated up to its feature number `last`, from number `first` on anew. The features before that keep the
-/// results the session has, unless its model only shows what another build made: nothing can be built on that.
-pub(crate) fn evaluated_between(s: &Session, first: usize, last: usize) -> solidcraft_doc::Model {
-    let mut doc = (*s.doc).clone();
-    doc.marker = Some(last + 1);
-    let mut model = if s.model.is_shown_only() { solidcraft_doc::Model::new() } else { s.model.clone() };
-    model.results.truncate(first);
-    model.set_background_checks(false);
-    model.set_validation(s.validation());
-    // A linked file that can't be read now keeps the shape it has.
-    model.take_last_imports(&s.model);
-    model.evaluate(&doc);
-    model
-}
-
 /// The splits [`settle`] looked at and couldn't tell the piece of.
 pub(crate) type SplitPicksAsked = BTreeSet<u64>;
 
 /// Split Body `new` is `old` edited: where the pick is another one, or where the tool is no longer the one the
 /// piece was recorded for, the point decides again. A plane that only moved keeps its sides, so the piece
 /// that was picked stays the picked one.
-///
-/// While a plane looks the other way than when the piece was picked, whatever turned it, the evaluation lets the
-/// point decide and leaves the record for when the plane is turned back. A split that is itself put on a plane
-/// that looks the other way is not turned back as a rule. With the old record the point would decide from then
-/// on, and the next change of size could move the name. So the piece at the point is recorded anew.
-pub(super) fn after_edit(s: &mut Session, old: &Feature, new: &mut Feature) {
+pub(super) fn after_edit(s: &Session, old: &Feature, new: &mut Feature) {
     let (FeatureKind::Split { keep_name_at: was, plane_trim: had, .. }, FeatureKind::Split { keep_name_at: now, plane_trim: has, .. }) =
         (&old.kind, &new.kind)
     else {
@@ -109,25 +89,21 @@ pub(super) fn after_edit(s: &mut Session, old: &Feature, new: &mut Feature) {
     };
     let kept = |trim: &Option<solidcraft_doc::PlaneTrim>| trim.as_ref().and_then(|trim| trim.keep_piece.clone());
     let same_pick = was == now && kept(had) == kept(has);
-    let by_point = now.is_some() || kept(has).is_some_and(|piece| piece.at.is_some());
-    if !same_pick || (by_point && !keeps_sides(s, old, &new.kind)) {
-        solidcraft_doc::forget_split_pick(new);
+    // The one piece a trim keeps is known by a face of the body, whichever way its planes look.
+    let same_sides = now.is_none() || keeps_sides(s, old, &new.kind);
+    if !same_pick || !same_sides {
+        new.name_kept_by = Some(Vec::new());
     }
 }
 
 /// Whether the tool of `new` cuts as that of `old` does, each side still on its side: the same tool, or planes
 /// that look the same way.
-fn keeps_sides(s: &mut Session, old: &Feature, new: &FeatureKind) -> bool {
+fn keeps_sides(s: &Session, old: &Feature, new: &FeatureKind) -> bool {
     let (mut was, mut now) = (old.kind.clone(), new.clone());
     let (before, after) = (take_planes(&mut was), take_planes(&mut now));
     if was != now || before.len() != after.len() {
         return false;
     }
-    if before == after {
-        return true;
-    }
-    // A plane can be one that an edit before this one, in the same run, turned over.
-    s.flush_deferred_edits();
     let values = s.doc.evaluation_values();
     let state = s.model.state_before(old.id);
     let normal = |plane: &PlaneRef| s.doc.resolve_plane_in(&values, plane, 0, old.component, Some(&state)).ok().map(|plane| plane.normal());
