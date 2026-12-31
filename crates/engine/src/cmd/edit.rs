@@ -3739,13 +3739,12 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
             s.flush_deferred_edits();
             let before = s.model.state_before(id);
             nf.face_names = solidcraft_doc::face_point_names(&s.doc, &before, &nf.kind, nf.component)?;
-            keep_unstitched_face_names(&before, &f, &nf.kind, &mut nf.face_names);
             nf.sheet_walls = solidcraft_doc::sheet_walls(&s.doc, &before, &nf.kind, &nf.face_names, nf.component);
             nf.plain_face_names = false;
             nf.piece_face_names = solidcraft_doc::offset_face_names_one_piece(&before, &nf.kind, &nf.face_names);
         }
     } else {
-        name_picks_on_their_new_bodies(s, &f, &mut nf, unbuilt_before)?;
+        name_morph_references_on_their_new_bodies(s, &f, &mut nf, unbuilt_before)?;
     }
     // Hole edits refuse out-of-range drill tip angles (#9088), matching `solid.hole` while leaving
     // saved designs untouched when evaluated directly.
@@ -6070,27 +6069,11 @@ fn keep_from_curved_level_on_the_same_face(s: &Session, before: &Feature, after:
     }
 }
 
-/// The names of the faces an Unstitch takes out, for the points an edit sends again as they were
-/// saved: such a point still means the face it was saved on while `input`, the model before the
-/// feature, has that face on the feature's body. By now the point may lie on another face or none, the
-/// body having changed size (#45349).
-pub(super) fn keep_unstitched_face_names(input: &solidcraft_doc::ModelState, before: &Feature, kind: &FeatureKind, names: &mut [String]) {
-    let (FeatureKind::Unstitch { body: was, faces: saved, .. }, FeatureKind::Unstitch { body, faces, .. }) = (&before.kind, kind) else { return };
-    let Some(on) = input.body(body).filter(|_| was == body) else { return };
-    for (name, at) in names.iter_mut().zip(faces) {
-        let kept = saved.iter().position(|p| p == at).and_then(|k| before.face_names.get(k)).filter(|name| !name.is_empty());
-        if let Some(kept) = kept.filter(|name| solidcraft_doc::naming::face_on_body(on, name, at.0).is_some()) {
-            name.clone_from(kept);
-        }
-    }
-}
-
-/// A Morph edited to another base or target body, or an Unstitch edited to another body, with its
-/// face points as they were: the saved name is of a face of the body it had, so the face at the point
-/// on the new body is named instead. It is left to its point where the model before the feature isn't
-/// built, and where it had no name.
-fn name_picks_on_their_new_bodies(s: &mut Session, before: &Feature, after: &mut Feature, unbuilt: bool) -> Result<()> {
-    if !matches!(after.kind, FeatureKind::SurfaceMorph { .. } | FeatureKind::Unstitch { .. }) {
+/// A Morph edited to another base or target body, with its face points as they were: the saved name
+/// is of a face of the body it had, so the face at the point on the new body is named instead. It is
+/// left to its point where the model before the Morph isn't built, and where it had no name.
+fn name_morph_references_on_their_new_bodies(s: &mut Session, before: &Feature, after: &mut Feature, unbuilt: bool) -> Result<()> {
+    if !matches!(after.kind, FeatureKind::SurfaceMorph { .. }) {
         return Ok(());
     }
     let moved: Vec<usize> = (0..after.face_names.len())

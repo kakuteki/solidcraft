@@ -102,7 +102,6 @@ impl FeatureKind {
             | FeatureKind::SurfaceFair { .. }
             | FeatureKind::SurfaceRebuild { .. }
             | FeatureKind::SurfaceConvertToNurbs { .. }
-            | FeatureKind::Unstitch { .. }
             | FeatureKind::Pattern { .. } => &["faces"],
             FeatureKind::SurfaceMorph { .. } => &["faces", "base_face", "control_face"],
             FeatureKind::PartingDraft { .. } => &["exclude"],
@@ -166,7 +165,6 @@ impl FeatureKind {
             | FeatureKind::SurfaceMatch { body, .. }
             | FeatureKind::SurfaceRebuild { body, .. }
             | FeatureKind::SurfaceConvertToNurbs { body, .. }
-            | FeatureKind::Unstitch { body, .. }
             | FeatureKind::EditFace { body, .. } => Some(body.as_ref()),
             FeatureKind::SurfaceUntrim { face, .. } | FeatureKind::Split { tool: Some(face), .. } => Some(face.body.as_ref()),
             FeatureKind::Pattern { faces, faces_body, .. } if !faces.is_empty() => faces_body.as_deref(),
@@ -203,8 +201,8 @@ impl FeatureKind {
 
     /// The body a face point slot picks a face of, when each slot names its own body: a Thread's
     /// target faces, Split Face across bodies, the `a` and `b` faces of Surface Fillet and Surface Chamfer, the faces a
-    /// sweep is square to, the tool face of Split Face, Surface Trim and Surface Extend, the reference faces of
-    /// Morph, and the faces Unstitch takes out. The point is named, and found again, on that body only.
+    /// sweep is square to, the tool face of Split Face, Surface Trim and Surface Extend, and the reference faces of
+    /// Morph. The point is named, and found again, on that body only.
     pub fn face_slot_body(&self, slot: usize) -> Option<&str> {
         match self {
             FeatureKind::SurfaceFillet { a, b, .. } | FeatureKind::SurfaceChamfer { a, b, .. } => match slot {
@@ -233,7 +231,6 @@ impl FeatureKind {
                 let control = control_face.is_some().then_some(control.0.as_str());
                 base.into_iter().chain(control).nth(slot.checked_sub(faces.len())?)
             }
-            FeatureKind::Unstitch { body, faces, .. } => (slot < faces.len()).then_some(body.as_ref()),
             _ => self.thread_target_body(slot),
         }
     }
