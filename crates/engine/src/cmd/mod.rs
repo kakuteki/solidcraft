@@ -630,17 +630,15 @@ pub(crate) fn failed_features(s: &Session) -> BTreeSet<u64> {
 }
 
 /// [`failed_features`] before Undo or Redo. While a sketch is open for an edit the features after it are not
-/// built, nor are they after another edit or its closed view finished it, until the next evaluation: one of
-/// them that failed when the sketch was opened counts as failed. One that was after the marker then does not.
-/// Any other design not evaluated yet is compared with the last one that was.
+/// built, and an undo that closes it builds them again: one of them that did not work when the sketch was
+/// opened counts as failed, as it does when the sketch is finished.
 pub(crate) fn failed_before_history_step(s: &Session) -> BTreeSet<u64> {
     let mut failed = failed_features(s);
     let open = s.sketch_entry.as_ref().filter(|entry| s.active_sketch == Some(entry.sketch) && entry.restore_marker.is_some());
-    let finished = s.sketch_finish_pending.then_some(&s.sketch_finish_failed);
-    if let Some(older) = open.map(|entry| &entry.failed_features).or(finished) {
+    if let Some(entry) = open {
         let waiting = |id: u64| s.doc.feature(id).is_some_and(|f| !f.suppressed);
         let results = s.model.results.iter().filter(|r| r.skipped && waiting(r.id));
-        failed.extend(results.map(|r| r.id).filter(|id| older.contains(id)));
+        failed.extend(results.map(|r| r.id).filter(|id| !entry.working_features.contains(id)));
     }
     failed
 }
