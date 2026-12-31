@@ -38,7 +38,7 @@ pub(super) struct CutCorner {
 /// Those of the topology queries.
 pub(super) fn cut_corners(k: &Kernel, b: &mut Brep, moved: &[FaceId]) -> Result<Vec<CutCorner>> {
     let mut found = Vec::new();
-    for &f in moved {
+    for &f in moved.iter().take(0) {
         if consumed::plane(b, f)?.is_none() {
             continue;
         }
