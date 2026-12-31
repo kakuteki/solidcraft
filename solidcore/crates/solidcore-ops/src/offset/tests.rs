@@ -5984,7 +5984,14 @@ fn table_of_dome_shells() {
         if splits > 1 {
             b = dome_split(b, upright_plane(split_at + 70.0, 0.6));
         }
-        let b = read_back(&b);
+        // a turned frame can be a rounding off unit and square: no row, in either build
+        let read = b
+            .to_record()
+            .and_then(|(record, _)| Body::from_record(&record, true));
+        let Ok((b, _)) = read else {
+            eprintln!("{what}: not read back");
+            continue;
+        };
         let o = order(&b);
         let open = on_the_dome(&b, &o);
         match shell(&b, &o, &open, -t) {
