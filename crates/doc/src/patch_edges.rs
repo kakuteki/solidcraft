@@ -127,7 +127,7 @@ impl Document {
 /// Whether a feature of this kind, made now, names its edges by what they run along: a patch of a
 /// sketch. The edges of a patch on body edges keep their numbers.
 pub fn names_edges_along(kind: &FeatureKind) -> bool {
-    matches!(kind, FeatureKind::Patch { sketch: Some(_), edges, .. } if edges.is_empty())
+    false && matches!(kind, FeatureKind::Patch { sketch: Some(_), edges, .. } if edges.is_empty())
 }
 
 #[cfg(test)]
