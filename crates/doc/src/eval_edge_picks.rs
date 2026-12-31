@@ -392,6 +392,7 @@ fn edge_picks(kind: &FeatureKind) -> Vec<(Option<&BodyName>, Vec3)> {
         FeatureKind::SurfaceExtend { body, edges, .. } | FeatureKind::SurfaceRuled { body, edges, .. } => {
             edges.iter().map(|p| (Some(body), p.0)).collect()
         }
+        FeatureKind::SurfaceLoft { sections, .. } => sections.iter().flat_map(|s| s.edges.iter().map(move |p| (s.body.as_ref(), p.0))).collect(),
         _ => Vec::new(),
     }
 }
@@ -411,11 +412,11 @@ impl<'a> Redefined<'a> {
     /// `fresh`, what [`kept_at`] keeps of `picks` on `bodies`, the feature's picks from its pick `first`
     /// on, given on `body`: with the place and the name the feature had, together, for each pick sent
     /// as it was saved while it still lies on the edge its name finds. At a corner of that edge `fresh`
-    /// may name the one beside it, which the feature doesn't use (#38231). A Ruled Surface keeps them
+    /// may name the one beside it, which the feature doesn't use (#38231). A Ruled Surface or a Surface Loft keeps them
     /// wherever its edge is now: its Edit window sends the saved points, whether or not the edge is there
     /// still (#45352).
     pub(super) fn keep(&self, bodies: &[&ModelBody], body: Option<&BodyName>, first: usize, picks: &[Position], fresh: &mut [(EdgeRef, String)]) {
-        let follows = matches!(self.old.kind, FeatureKind::SurfaceRuled { .. });
+        let follows = matches!(self.old.kind, FeatureKind::SurfaceRuled { .. } | FeatureKind::SurfaceLoft { .. });
         let still = |name: &str, p: Vec3| bodies.iter().find_map(|b| locate_edge(b, name, p).ok()).is_some_and(|hit| follows || hit.on_point);
         for (k, (p, slot)) in picks.iter().map(|p| p.0).zip(fresh).enumerate() {
             let sent_again =

@@ -1681,6 +1681,8 @@ pub(super) fn eval(
             measured_ends,
             steady_halves,
         } => {
+            let moved = sections_now(doc, st, f, sections, warning)?;
+            let sections = moved.as_ref().unwrap_or(sections);
             // How its sections are spaced (#33625): a loft saved before keeps the spacing it had.
             let homogeneous_spacing = !*measured_spacing;
             use kernel::Continuity::{G0, G1};
@@ -2681,7 +2683,7 @@ fn patch_pick_bodies(st: &ModelState, first: usize) -> Vec<&ModelBody> {
 }
 
 /// What a surface feature along a body's edges (a patch on a loop of them, a boundary surface, an
-/// extension, a ruled surface) keeps of the edges picked for it in `st` (the model before it), so they are found again when a change before
+/// extension, a ruled surface, a surface loft from them) keeps of the edges picked for it in `st` (the model before it), so they are found again when a change before
 /// it moves them (#33103): where each is (`Feature::edge_refs`, #37158) and its name
 /// (`Feature::edge_names`), one of each a pick. A patch: its loop's edges, then the edges with a
 /// continuity of their own. A boundary surface: the edges of its U curves, then of its V curves.
@@ -2731,6 +2733,14 @@ pub fn surface_edge_picks(
         FeatureKind::SurfaceRuled { body, edges, shown_pick, picks_on_bodies, .. } => {
             let shown = if *shown_pick && !*picks_on_bodies { crate::eval::state_in_frame(doc, st, component).ok() } else { None };
             keep(shown.as_deref().unwrap_or(st).body(body).as_slice(), Some(body), edges);
+        }
+        // Where the bodies are shown from the loft's component, as it takes them.
+        FeatureKind::SurfaceLoft { sections, .. } if sections.iter().any(|s| s.body.is_some()) => {
+            let shown = crate::eval::state_in_frame(doc, st, component).ok();
+            let st = shown.as_deref().unwrap_or(st);
+            for s in sections {
+                keep(s.body.as_ref().and_then(|name| st.body(name)).as_slice(), s.body.as_ref(), &s.edges);
+            }
         }
         _ => {}
     }
@@ -5055,6 +5065,34 @@ fn space_loft_blend_note(e: DocError) -> Result<String> {
         }
         e => Ok(format!("the loft through the sections' own curves failed ({e})")),
     }
+}
+
+/// The `sections` of the surface loft `f` with the picks on bodies where their edges are now (#45352),
+/// looked for where the bodies are shown, as the loft takes them. `None` where no pick has a name.
+fn sections_now(
+    doc: &Document,
+    st: &ModelState,
+    f: &Feature,
+    sections: &[SheetSection],
+    warning: &mut Option<String>,
+) -> Result<Option<Vec<SheetSection>>> {
+    if f.edge_names.is_empty() || sections.iter().all(|s| s.body.is_none()) {
+        return Ok(None);
+    }
+    let shown = crate::eval::state_in_frame(doc, st, f.component)?;
+    let mut doubts = Doubts::default();
+    let mut out = sections.to_vec();
+    let mut first = 0;
+    for sec in &mut out {
+        let held = Held::of(f, first, sec.edges.len());
+        first += sec.edges.len();
+        if let Some(on) = sec.body.as_deref().and_then(|name| shown.body(name)) {
+            sec.edges = followed(&[on], held, &sec.edges, &mut doubts)?.into_iter().map(crate::Position).collect();
+        }
+    }
+    doubts.refuse_lost(&f.name)?;
+    doubts.say(warning);
+    Ok(Some(out))
 }
 
 /// A multi-section blend: every section as frames, a body's end held past G0 read off the face its
