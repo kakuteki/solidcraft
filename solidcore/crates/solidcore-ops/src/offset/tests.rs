@@ -5915,6 +5915,88 @@ fn a_dome_in_more_pieces_or_on_a_split_wall_keeps_its_rim() {
     );
 }
 
+/// Not for main: what shells open at a dome give, one line a case, to compare two builds.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn table_of_dome_shells() {
+    all_fixes();
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = |low: f64, high: f64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        low + (high - low) * f64::from((state >> 32) as u32) / f64::from(u32::MAX)
+    };
+    let placed = |b: Body, turn: f64| {
+        let (s, c) = det::sin_cos(turn * PI / 180.0);
+        b.transform(&[
+            [c, s, 0.0, 0.0],
+            [-s, c, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])
+        .unwrap();
+        b
+    };
+    for i in 0..240 {
+        let (turn, at, t) = (next(0.0, 360.0), next(0.0, 360.0), next(0.4, 3.2));
+        let (size, far, split_at) = (next(0.4, 1.2), next(0.5, 4.0), next(0.0, 180.0));
+        let kind = ["plain", "notch", "flat", "bore", "side hole", "two notches"][i % 6];
+        let notch = |size: f64| make_box([4.4, -size / 2.0, 9.5], [1.2, size, 1.0]).unwrap();
+        let tools = match kind {
+            "notch" => vec![placed(notch(size), at)],
+            "two notches" => vec![placed(notch(size), at), placed(notch(0.8), at + 130.0)],
+            "flat" => vec![beyond_flat(at * PI / 180.0, 3.0 + far * 0.45, 0.0)],
+            "bore" => {
+                let b = make_cylinder([far, 0.0, 9.0], size * 0.7, 9.0).unwrap();
+                vec![placed(b, at)]
+            }
+            "side hole" => {
+                let b = make_cylinder([0.0; 3], size * 0.6, 9.0).unwrap();
+                b.transform(&[
+                    [0.0, 0.0, -1.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, 9.0 - far, 1.0],
+                ])
+                .unwrap();
+                vec![placed(b, at)]
+            }
+            _ => vec![],
+        };
+        let mut made = Some(turned_pin(5.0, turn));
+        for tool in tools {
+            made = made.and_then(|b| {
+                crate::boolean::boolean(b, tool, crate::BooleanOp::Subtract)
+                    .ok()
+                    .flatten()
+            });
+        }
+        let splits = (i / 6) % 3;
+        let what = format!("TABLE {i} {kind}, splits {splits}, wall {t:.4}");
+        let Some(mut b) = made else {
+            eprintln!("{what}: not made");
+            continue;
+        };
+        if splits > 0 {
+            b = dome_split(b, upright_plane(split_at, 0.0));
+        }
+        if splits > 1 {
+            b = dome_split(b, upright_plane(split_at + 70.0, 0.6));
+        }
+        let b = read_back(&b);
+        let o = order(&b);
+        let open = on_the_dome(&b, &o);
+        match shell(&b, &o, &open, -t) {
+            Ok(()) => {
+                let failures = b.check(crate::CheckLevel::All).unwrap().failures;
+                eprintln!("{what}: {:.6}, {failures} failures", volume(&b));
+            }
+            Err(e) => eprintln!("{what}: refused {e:?}"),
+        }
+    }
+}
+
 /// Pins of random size, turned at random, their dome whole and split upright at a random place,
 /// with walls from a tenth to nine tenths of the radius: wherever the whole dome keeps its rim, the
 /// split one does (#36820).
