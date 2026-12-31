@@ -1631,20 +1631,6 @@ fn rib_tool(
         }
         Ok(false)
     };
-    // The corner at the wall's foot, where the runs on from the edge rise from the floor on their way
-    // to the wall: the last of them above the floor, from `edge` to `wall`, meets the wall some way up,
-    // and the next ones start in the floor. The points between are found by turning that run on down
-    // to the floor below the edge, `floor`. None where they don't join: the wall ends above the floor;
-    // and none where the rib was refused with them.
-    let foot = |edge: Vec2, (dir, n): (Vec2, Vec2), limit: f64, (wall, floor): (Vec2, Vec2)| -> Result<Vec<Vec2>> {
-        let turned = |k: f64| {
-            let (_, way) = cad_geom::vec_geom::end_directions(&[edge, edge + dir.lerp(n, k - 1.0)], n);
-            meet(edge, way, limit)
-        };
-        let mut out = Vec::new();
-        let closed = follow_wall((1.0, wall), (2.0, floor), FOOT_HALVINGS, &turned, &joined, &mut out)?;
-        Ok(if closed && !rib_step_off_the_edge() { out.into_iter().map(|(_, p)| p).collect() } else { Vec::new() })
-    };
     // The points along the wall beside the edge from `at` to `at + n * h`, each with how far along the
     // edge its run on starts, from the curve's side to the floor's, where the curve goes into that wall, or a wall on both sides of the curves ends on it.
     // Only where one wall, with the floor at its foot, runs on beside the whole edge: none past a
@@ -1669,9 +1655,6 @@ fn rib_tool(
                     return Ok(Vec::new());
                 }
                 out.truncate(had);
-                if wedge {
-                    out.extend(foot(at + n * last.0, (dir, n), 2.0 * h, (last.1, p))?.into_iter().map(|p| (last.0, p)));
-                }
             }
             if end {
                 break;
@@ -1736,8 +1719,6 @@ fn rib_tool(
                 let mut between = Vec::new();
                 if follow_wall(last, (s, p), WALL_HALVINGS, &point, &joined, &mut between)? {
                     out.extend(between.into_iter().map(|(_, p)| p));
-                } else if i == PARTS {
-                    out.extend(foot(tip + n * last.0, (dir, n), 2.0 * h, (last.1, p))?);
                 }
             }
             if i < PARTS {
@@ -2131,10 +2112,6 @@ fn exact_rib_outline(
 
 /// How often [`follow_wall`] halves the stretch between two points: to a 256th of it.
 const WALL_HALVINGS: u32 = 8;
-
-/// How often it halves the turn of a run on from along the curve to across it, to find the corner at
-/// the wall's foot: the foot may be a long way off.
-const FOOT_HALVINGS: u32 = 24;
 
 /// Adds to `out` the points between `a` and `b` that keep a rib's outline in the wall it is filled
 /// out to: each is given by how far along the rib's edge its run on started, and where that run ended
