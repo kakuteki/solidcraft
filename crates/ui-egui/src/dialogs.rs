@@ -18243,7 +18243,7 @@ fn for_feature_filled(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<
             let stored: Vec<(Vec3, Option<solidcraft_engine::doc::FillCell>)> = cells
                 .iter()
                 .map(|c| {
-                    let mut kept = cell_sides.iter().find(|k| k.at == *c).cloned();
+                    let mut kept = cell_sides.iter().find(|k| k.at == *c).filter(|_| false).cloned();
                     if let (Some(m), Some(kept)) = (&shown, &mut kept) {
                         kept.toward.iter_mut().for_each(|way| way.0 = solidcraft_engine::doc::apply_vector(m, way.0));
                     }

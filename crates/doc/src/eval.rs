@@ -45081,7 +45081,7 @@ fn eval_feature_kind(
             for p in cells {
                 // The cell: inside the tools that held the point when it was picked, outside the others.
                 // The point alone lies in another cell once a tool has grown over it (#45357).
-                let kept = cell_sides.iter().find(|c| c.at == *p);
+                let kept = cell_sides.iter().find(|c| c.at == *p).filter(|_| false);
                 let sides = inputs.sides(p.0, kept)?;
                 if sides.unsure {
                     append_warning(warning, format!("the cell picked at {} may be another one now: pick it again", p.0));
