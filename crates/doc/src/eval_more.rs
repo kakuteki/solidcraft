@@ -1576,7 +1576,7 @@ fn rib_tool(
     // Whether the end's edge, `h` long, can go on by `run` from its point `p`: into the wall it
     // is on, not another one past a gap, and in it at both of the rib's faces.
     let runs_on = |p: Vec2, dir: Vec2, h: f64, run: Vec2| -> Result<bool> {
-        let into = entry(p, dir, 2.0 * h, t_mid)?.is_some_and(|(from, out)| from <= run.len() && run.len() <= out);
+        let into = entry(p, dir, 2.0 * h, 0.0)?.is_some_and(|(from, out)| from <= run.len() && run.len() <= out);
         Ok(into && rib_faces_inside(&probes, ss, [t_lo, t_hi], p + run))
     };
     // Where a run on in `dir` from the edge's point `p` meets the body, and how far off: the point
@@ -1584,10 +1584,10 @@ fn rib_tool(
     // found on both faces and between them, and the run reaches the furthest. `p` itself where it
     // is in the body already, none where no body is within `limit`.
     let meet = |p: Vec2, dir: Vec2, limit: f64| -> Result<Option<(Vec2, f64)>> {
-        let centre = entry(p, dir, limit, t_mid)?;
-        let hits: Vec<(f64, f64)> = [0.0, 0.25, 0.75, 1.0]
+        let centre = entry(p, dir, limit, 0.0)?;
+        let hits: Vec<(f64, f64)> = [-0.5, -0.25, 0.25, 0.5]
             .iter()
-            .map(|k| entry(p, dir, limit, t_lo + k * t))
+            .map(|k| entry(p, dir, limit, k * t))
             .collect::<Result<Vec<_>>>()?
             .into_iter()
             .flatten()
@@ -1617,7 +1617,7 @@ fn rib_tool(
         let own_end = a.0 <= 0.0;
         let (mut gone, mut slack) = (0.0, if own_end { nudge.max(0.05 * t) } else { nudge });
         for _ in 0..CORNER_STRETCHES {
-            let Some((from, out)) = entry(a.1 + way * gone, way, l - gone, t_mid)? else { return Ok(false) };
+            let Some((from, out)) = entry(a.1 + way * gone, way, l - gone, 0.0)? else { return Ok(false) };
             if from > slack {
                 return Ok(false);
             }
@@ -1666,18 +1666,11 @@ fn rib_tool(
         }
         Ok(if wedge { out } else { Vec::new() })
     };
-    // Whether an end's edge touches the body: midway across the thickness, or where the curve is
-    // drawn, at one of the rib's faces with the thickness to one side (#31936). Asked a hair in from
-    // there, for the sketch may lie in a face the rib stands against. A curve often ends exactly on
-    // the wall's top edge, where a ray can slip past, so ask a hair down the edge.
+    // Whether an end's edge touches the body. A curve often ends exactly on the wall's top edge,
+    // where a ray can slip past, so ask a hair down the edge.
     let touches = |tip: Vec2, n: Vec2, dir: Vec2| -> Result<bool> {
         let beside = tip + n * nudge.max(tol);
-        for off in [t_mid, 0.02 * t_mid] {
-            if inside(beside, off)? || entry(beside - dir * nudge, dir, nudge + 0.25 * overlap, off)?.is_some() {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        Ok(inside(beside, 0.0)? || entry(beside - dir * nudge, dir, nudge + 0.25 * overlap, 0.0)?.is_some())
     };
     // The same for an end of a wall on one side of the curves. Only where the end touches the
     // body; none when the end edge is in the open.
@@ -1690,11 +1683,6 @@ fn rib_tool(
         let mut last: Option<(f64, Vec2)> = None;
         for i in 0..=PARTS {
             let s = h * i as f64 / PARTS as f64;
-            // An edge kept near the curve in the wall it went into is short: no two points on it
-            // nearer than a hair, or the next would lie before the first.
-            if 0 < i && i < PARTS && s < 2.0 * nudge {
-                continue;
-            }
             if let Some(run) = run {
                 let p = tip + n * s;
                 if i == 0 || runs_on(p, dir, h, run)? {
@@ -1703,7 +1691,7 @@ fn rib_tool(
                     continue;
                 }
             }
-            let s = if i == 0 { nudge.max(tol).min(0.5 * h) } else { s };
+            let s = if i == 0 { nudge.max(tol) } else { s };
             // A point already in the body across the whole thickness adds none, nor does one with no
             // body within the edge's own length twice.
             let p = if i == PARTS {
@@ -1767,7 +1755,7 @@ fn rib_tool(
                 }
             }
             if let Some(way) = held {
-                if inside(*q, t_mid)? {
+                if inside(*q, 0.0)? {
                     h = near_the_curve(way, *q, h);
                 } else {
                     held = None;
@@ -1779,7 +1767,7 @@ fn rib_tool(
             let goes_in = match wall.last() {
                 Some(&(q0, h0)) if follow && held.is_none() && (h - h0).abs() > q0.dist(*q).max(tol) && h.max(h0) > overlap => {
                     let (end, there) = if h < h0 { (1, *q) } else { (0, q0) };
-                    fill[end] && inside(there, t_mid)?
+                    fill[end] && inside(there, 0.0)?
                 }
                 _ => false,
             };
@@ -1861,7 +1849,7 @@ fn rib_tool(
                         } else {
                             // The curve comes out of that wall: the points before are the ones in it.
                             for ((q, h), end) in wall.iter_mut().rev().zip(far.iter_mut().rev()) {
-                                if *end != *q + n * *h || !inside(*q, t_mid)? {
+                                if *end != *q + n * *h || !inside(*q, 0.0)? {
                                     break;
                                 }
                                 *h = near_the_curve(way, *q, *h);
