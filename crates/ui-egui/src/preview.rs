@@ -275,8 +275,6 @@ pub struct Evaluation {
 pub(crate) struct TrimPiece {
     pub name: String,
     pub piece: solidcraft_engine::doc::PlaneTrimPiece,
-    /// The edited split keeps this piece if its choice is left as it is.
-    pub kept: bool,
     bodies: Vec<TrimPieceBody>,
 }
 
@@ -593,11 +591,11 @@ impl PreviewState {
         self.evaluated.as_ref().filter(|e| e.cmds == cmds && e.revision == revision).map(|e| e.trim_pieces.as_slice())
     }
 
-    pub(crate) fn trim_piece_at_body(&self, cmds: &[(String, Value)], revision: u64, name: &str) -> Option<&TrimPiece> {
+    pub(crate) fn trim_piece_at_body(&self, cmds: &[(String, Value)], revision: u64, name: &str) -> Option<&solidcraft_engine::doc::PlaneTrimPiece> {
         if !self.active || self.rolled_back || self.error.is_some() {
             return None;
         }
-        self.trim_pieces_for(cmds, revision)?.iter().find(|piece| piece.bodies.iter().any(|body| body.name == name))
+        self.trim_pieces_for(cmds, revision)?.iter().find(|piece| piece.bodies.iter().any(|body| body.name == name)).map(|piece| &piece.piece)
     }
 
     /// A plugin dialog's preview run has been under way for `ms` or longer (#29076): its dialog
@@ -2065,18 +2063,15 @@ fn compute_whole_outcome(s: &Session, cmds: &[(String, Value)], colors: Colors, 
         }
         if offers_trim_pieces(command, params)
             && let Some(evaluation) = evaluated.as_mut()
-            && let Some((id, all)) = editing
-                .into_iter()
-                .chain(features())
-                .find_map(|id| Some((id, result(id)?)).filter(|(_, all)| all.plane_trim_pieces.contains_key(&id)))
+            && let Some(pieces) = editing.into_iter().chain(features()).find_map(|id| result(id)?.plane_trim_pieces.get(&id))
         {
             // Each exact piece is listed once by definition name, but the preview draws its
             // mesh where every occurrence stands. Keep the world names for hover and picking.
-            let (pieces, kept) = crate::dialogs::split_trim::offered(s, cmds, all, id);
             evaluation.trim_pieces = pieces
-                .into_iter()
-                .enumerate()
-                .map(|(at, (name, piece))| TrimPiece {
+                .iter()
+                .map(|(name, piece)| TrimPiece {
+                    name: name.clone(),
+                    piece: piece.clone(),
                     bodies: p
                         .after
                         .bodies
@@ -2088,9 +2083,6 @@ fn compute_whole_outcome(s: &Session, cmds: &[(String, Value)], colors: Colors, 
                             TrimPieceBody { name: body.name.clone(), mesh, bounds }
                         })
                         .collect(),
-                    kept: kept == Some(at),
-                    name,
-                    piece,
                 })
                 .collect();
         }
