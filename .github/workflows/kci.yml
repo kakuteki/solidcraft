@@ -1,0 +1,82 @@
+# Tests of one pull request branch on GitHub's own runners. Only in kakuteki/solidcraft, only on kci/** branches.
+name: kci
+on:
+  push:
+    branches: ["kci/**"]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_CI_DEBUG: "false"
+  SCCACHE_GHA_ENABLED: "true"
+  SCCACHE_IDLE_TIMEOUT: "0"
+  RUST_MIN_STACK: "8388608"
+  SOLIDCRAFT_GPU: software
+  SOLIDCRAFT_REQUIRE_GPU: "1"
+  VIEWPORT_TEST_GPU: software
+  VIEWPORT_TEST_REQUIRE_GPU: "1"
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks, clippy, tests]
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      # Not actions/checkout: its fetch hung for 15 to 40 minutes in some jobs (2026-12-25). This one gives up and tries again.
+      - name: Checkout
+        run: |
+          git init -q . && git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          for i in 1 2 3 4 5; do timeout 150 git -c http.lowSpeedLimit=10000 -c http.lowSpeedTime=20 fetch -q --depth=1 origin "$GITHUB_SHA" && break; echo "fetch $i failed"; sleep 5; done
+          git checkout -q --detach FETCH_HEAD && git log -1 --oneline
+      - name: Anything to do
+        id: do
+        run: if [ -s ".github/kci/${{ matrix.part }}" ]; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
+      - name: Room on the disk
+        if: steps.do.outputs.yes && matrix.part != 'checks'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; df -h / | tail -1
+      - name: Main's history for the merge base
+        if: steps.do.outputs.yes && matrix.part == 'checks'
+        run: |
+          git fetch -q --no-tags --filter=blob:none --unshallow origin "$GITHUB_SHA"
+          git fetch -q --no-tags --filter=blob:none https://github.com/tangency-labs/solidcraft +refs/heads/main:refs/remotes/origin/main
+      - name: Software Vulkan
+        if: steps.do.outputs.yes && matrix.part == 'tests'
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends mesa-vulkan-drivers libvulkan1 libegl1 libegl-mesa0 libgl1-mesa-dri libgles2
+      - if: steps.do.outputs.yes
+        uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt, clippy
+      # Downloaded crates only: a kept target/ is rebuilt anyway, as a checkout makes every file new. Compiled crates come
+      # from sccache, which goes by content and is shared by all branches.
+      - if: steps.do.outputs.yes
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: kci-registry
+          cache-targets: "false"
+      - if: steps.do.outputs.yes
+        id: sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.16.0
+        continue-on-error: true
+      # 16 GB for one engine test build beside others was too little: the runner went down (2026-12-25).
+      - name: Memory
+        if: steps.do.outputs.yes
+        run: |
+          if [ "${{ steps.sccache.outcome }}" = success ]; then echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"; fi
+          sudo fallocate -l 24G /swap2 && sudo chmod 600 /swap2 && sudo mkswap -q /swap2 && sudo swapon /swap2 || true
+          scripts/ci/build-jobs.sh 7; free -g | head -3
+          (while sleep 60; do echo "mem $(free -m | awk '/Mem/{print $3"M used"} /Swap/{print "swap "$3"M"}' | tr '\n' ' ')"; done >> /tmp/mem.log) &
+      - name: Run
+        if: steps.do.outputs.yes
+        run: |
+          # The build may not push out the runner's own agent: "lost communication with the server" (2026-12-25).
+          g=/sys/fs/cgroup/kci; sudo mkdir -p $g && echo 12500M | sudo tee $g/memory.max; echo 50 | sudo tee $g/cpu.weight || true; echo $$ | sudo tee $g/cgroup.procs >/dev/null; cat /proc/self/cgroup; [ -z "$RUSTC_WRAPPER" ] || { sccache --stop-server >/dev/null 2>&1; sccache --start-server; }
+          s=0; while IFS= read -r c; do [ -n "$c" ] || continue; echo "::group::$c"; t=$(date +%s); bash -c "$c"; e=$?; echo "::endgroup::"
+          echo "KCI exit $e after $(( $(date +%s) - t )) s: $c"; [ $e = 0 ] || s=1; done < ".github/kci/${{ matrix.part }}"; df -h / | tail -1
+          sort -t' ' -k5 -n /tmp/mem.log 2>/dev/null | tail -1; [ -z "$RUSTC_WRAPPER" ] || sccache --show-stats | grep -i "requests executed\|hits  \|cache hits rate\|non-cacheable calls" ; exit $s
+        shell: bash --noprofile --norc {0}
