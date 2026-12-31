@@ -148,6 +148,7 @@ pub(super) fn join(
             if best.as_ref().is_none_or(|&(least, ..)| lack < least) {
                 if whole {
                     k.whole_rims.note();
+                    eprintln!("  PROBE pieces joined on the exact ball");
                 }
                 best = Some((lack, trial, now));
             }

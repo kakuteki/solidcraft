@@ -252,6 +252,7 @@ fn holds(
                 }
                 if rim.contains(&g) {
                     k.whole_rims.note();
+                    eprintln!("  PROBE a rim piece across passed over");
                     continue;
                 }
                 match beyond {

@@ -361,7 +361,12 @@ pub(super) fn shell_growing_pockets(
 ) -> Result<Option<Brep>> {
     match as_it_came(k, |k| growing(k, b, options, open)) {
         Err(e) if e.is_cancelled() => Err(e),
-        Err(_) => Ok(None),
+        Err(e) => {
+            let why = format!("{e:?}");
+            let why: String = why.chars().take(300).collect();
+            eprintln!("  PROBE bore route: a step failed: {why}");
+            Ok(None)
+        }
         ok => ok,
     }
 }
@@ -381,6 +386,7 @@ fn growing(
     let bounds = brep_bounding_box(k, b, false)?;
     let size = (bounds.max() - bounds.min()).length() + wall;
     let found = pockets(k, b, open, size)?;
+    eprintln!("  PROBE bore route: {} bores to grow", found.len());
     if found.is_empty() || found.len() > MAX_FEATURES {
         return Ok(None);
     }
@@ -407,7 +413,10 @@ fn growing(
     }
     let mut again = filled.clone_standing_for_self_keeping_definitions()?;
     // (the shell of the filled body has its own second tries, which the offset alone has not)
-    let shell = shell_brep_simple(k, &filled, options, &kept)?;
+    eprintln!("  PROBE bore route: the body with the bore filled is shelled");
+    let shell = shell_brep_simple(k, &filled, options, &kept);
+    eprintln!("  PROBE bore route: that shell is made: {}", shell.is_ok());
+    let shell = shell?;
     let mut hollow = privately(k, |k| boolean_difference(k, filled, shell))?;
     hollow.refresh_cached_topology();
     for p in &found {
@@ -422,10 +431,14 @@ fn growing(
         hollow = privately(k, |k| boolean_difference(k, hollow, tool))?;
     }
     if !same_volume(k, &again, b)? {
+        eprintln!("  PROBE bore route: declined, the filled body less the bore is another volume");
         return Ok(None);
     }
     let whole = b.clone_standing_for_self_keeping_definitions()?;
     let mut made = boolean_difference(k, whole, hollow)?;
     made.refresh_cached_topology();
-    Ok((is_manifold_solid(&made)? && wall_kept(k, b, &made, open, wall)?).then_some(made))
+    let solid = is_manifold_solid(&made)?;
+    let kept_wall = solid && wall_kept(k, b, &made, open, wall)?;
+    eprintln!("  PROBE bore route: made, a solid: {solid}, its wall kept: {kept_wall}");
+    Ok(kept_wall.then_some(made))
 }

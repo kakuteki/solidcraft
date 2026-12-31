@@ -5915,6 +5915,143 @@ fn a_dome_in_more_pieces_or_on_a_split_wall_keeps_its_rim() {
     );
 }
 
+/// Not for main: bores across the split of a dome, shelled with main's rules and with the new ones,
+/// each result held against the shape worked out by hand, point by point.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn probe_bores_across_a_split() {
+    all_fixes();
+    let random = |state: &mut u64, low: f64, high: f64| {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        low + (high - low) * f64::from((*state >> 32) as u32) / f64::from(u32::MAX)
+    };
+    // (turn, at, wall, radius of the bore, how far out, split at)
+    let mut pins: Vec<(usize, [f64; 6])> = Vec::new();
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    for i in 0..240 {
+        let turn = random(&mut state, 0.0, 360.0);
+        let at = random(&mut state, 0.0, 360.0);
+        let t = random(&mut state, 0.4, 3.2);
+        let size = random(&mut state, 0.4, 1.2);
+        let far = random(&mut state, 0.5, 4.0);
+        let split_at = random(&mut state, 0.0, 180.0);
+        if [27, 99, 225].contains(&i) {
+            pins.push((i, [turn, at, t, size * 0.7, far, split_at]));
+        }
+    }
+    let mut state = 0x1234_5678_9abc_def1_u64;
+    for i in 1000..1040 {
+        let turn = random(&mut state, 0.0, 360.0);
+        let split_at = random(&mut state, 0.0, 180.0);
+        let t = random(&mut state, 0.4, 2.6);
+        let a = random(&mut state, 0.28, 0.84);
+        let far = random(&mut state, 0.9, 3.9);
+        // the bore's axis within its radius of the split, so that its rim runs over both halves
+        let beside = random(&mut state, -0.98, 0.98) * a;
+        let at = split_at + (beside / far).asin() * 180.0 / PI;
+        pins.push((i, [turn, at, t, a, far, split_at]));
+    }
+    for (i, [turn, at, t, a, far, split_at]) in pins {
+        let (s, c) = det::sin_cos(at * PI / 180.0);
+        let bore = make_cylinder([far, 0.0, 9.0], a, 9.0).unwrap();
+        bore.transform(&[
+            [c, s, 0.0, 0.0],
+            [-s, c, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])
+        .unwrap();
+        let bored =
+            crate::boolean::boolean(turned_pin(5.0, turn), bore, crate::BooleanOp::Subtract);
+        let Ok(Some(bored)) = bored else {
+            eprintln!("BORE {i}: not made");
+            continue;
+        };
+        let split = dome_split(bored, upright_plane(split_at, 0.0));
+        let record = split.to_record().unwrap().0;
+        // points in the whole box, and as many again about the bore
+        let mut state = 0x0fed_cba9_8765_4321_u64;
+        let mut points = Vec::new();
+        for near in [false, true] {
+            for _ in 0..1500 {
+                if near {
+                    let r = (a + t + 0.3) * random(&mut state, 0.0, 1.0).sqrt();
+                    let (y, x) = det::sin_cos(random(&mut state, 0.0, 2.0 * PI));
+                    let z = random(&mut state, 7.0, 15.2);
+                    points.push([far * c + r * x, far * s + r * y, z]);
+                } else {
+                    let x = random(&mut state, -5.2, 5.2);
+                    let y = random(&mut state, -5.2, 5.2);
+                    points.push([x, y, random(&mut state, -0.2, 15.2)]);
+                }
+            }
+        }
+        // how deep each point lies in the solid worked out by hand; not looked at within 0.001
+        let inside = |[x, y, z]: [f64; 3]| -> Option<bool> {
+            let rho = (x * x + y * y).sqrt();
+            let ball = 5.0 - (rho * rho + (z - 10.0) * (z - 10.0)).sqrt();
+            let end = if z > 10.0 { ball } else { 5.0 - rho };
+            let off = ((x - far * c).powi(2) + (y - far * s).powi(2)).sqrt();
+            let body = end.min(z).min((off - a).max(9.0 - z));
+            let hollow = (5.0 - t - rho)
+                .min(z - t)
+                .min((off - a - t).max(9.0 - t - z));
+            let depth = body.min(-hollow);
+            (depth.abs() > 1e-3 && ball.abs() > 1e-3).then_some(depth > 0.0)
+        };
+        for old in [true, false] {
+            if old {
+                std::env::set_var("PROBE_OLD", "1");
+            } else {
+                std::env::remove_var("PROBE_OLD");
+            }
+            let rules = if old { "main" } else { "new" };
+            let Ok((b, _)) = Body::from_record(&record, true) else {
+                eprintln!("BORE {i} {rules} RESULT not read back");
+                continue;
+            };
+            let o = order(&b);
+            let open = on_the_dome(&b, &o);
+            eprintln!(
+                "BORE {i} {rules}: turn {turn}, bore at {at}, wall {t}, radius {a}, out {far}, split {split_at}, {} pieces",
+                open.len()
+            );
+            if let Err(e) = shell(&b, &o, &open, -t) {
+                eprintln!("BORE {i} {rules} RESULT refused {e:?}");
+                continue;
+            }
+            let failures = b.check(crate::CheckLevel::All).unwrap().failures;
+            let (mut looked, mut wrong) = (0, Vec::new());
+            for (p, class) in points.iter().zip(b.classify_points(&points).unwrap()) {
+                let Some(want) = inside(*p) else {
+                    continue;
+                };
+                looked += 1;
+                if class.ok()
+                    != Some(if want {
+                        crate::PointClass::Inside
+                    } else {
+                        crate::PointClass::Outside
+                    })
+                {
+                    wrong.push(*p);
+                }
+            }
+            eprintln!(
+                "BORE {i} {rules} RESULT {:.9}, area {:.9}, {:?} faces edges vertices, {failures} failures, {} of {looked} points wrong {:?}",
+                volume(&b),
+                b.area(1e-8).unwrap(),
+                b.counts().unwrap(),
+                wrong.len(),
+                wrong.first()
+            );
+        }
+    }
+    std::env::remove_var("PROBE_OLD");
+}
+
 /// Not for main: what shells open at a dome give, one line a case, to compare two builds.
 #[test]
 #[allow(clippy::disallowed_methods)]

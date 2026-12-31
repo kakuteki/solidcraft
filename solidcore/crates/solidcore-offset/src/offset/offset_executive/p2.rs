@@ -6687,11 +6687,31 @@ fn taking_rims_whole(
     kernel: &mut Kernel,
     make: impl Fn(&mut Kernel) -> Result<SimpleShell>,
 ) -> Result<SimpleShell> {
+    let said = |r: &Result<SimpleShell>| match r {
+        Ok(_) => "made".to_owned(),
+        Err(e) => {
+            let why = format!("{:?}", e.failure().map(|f| &f.reason));
+            why.chars().take(120).collect()
+        }
+    };
+    if std::env::var_os("PROBE_OLD").is_some() {
+        let made = make(kernel);
+        eprintln!("  PROBE main's rules: {}", said(&made));
+        return made;
+    }
     kernel.whole_rims.take(true);
     let first = make(kernel);
     let met = kernel.whole_rims.take(false);
+    eprintln!(
+        "  PROBE new rules: {}, changed something: {met}",
+        said(&first)
+    );
     match first {
-        Err(e) if met && !e.is_cancelled() => make(kernel),
+        Err(e) if met && !e.is_cancelled() => {
+            let made = make(kernel);
+            eprintln!("  PROBE again with main's rules: {}", said(&made));
+            made
+        }
         made => made,
     }
 }
