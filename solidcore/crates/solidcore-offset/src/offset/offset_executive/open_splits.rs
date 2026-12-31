@@ -116,10 +116,6 @@ pub(super) fn join(
         let mut best: Option<(usize, Brep, Vec<FaceId>)> = None;
         for on in std::iter::once(met.open).chain(others) {
             k.check_cancelled(OP)?;
-            // where the pieces hold every crossing apart, nothing asks for the exact sphere
-            if whole && !lacks {
-                continue;
-            }
             let mut trial = source.clone_standing_for_self_keeping_definitions()?;
             if !ignored(joined(k, &mut trial, open, on, axis))?.unwrap_or(false) {
                 continue;
@@ -219,11 +215,9 @@ fn joined(
     let sphere = b.face(face)?.surface.clone();
     if let Some(sphere) = sphere.filter(|s| matches!(s.kind(), SurfaceKind::Sphere(_))) {
         for &f in &pieces {
-            // the exact sphere reads as equal to one a rounding short of it, and is given all the
-            // same
             let same = match b.face(f)?.surface.as_ref() {
-                Some(own) if !whole => own.approx_eq(k, &sphere)?,
-                _ => false,
+                Some(own) => own.approx_eq(k, &sphere)?,
+                None => false,
             };
             if !same {
                 turn_seam(k, b, f, sphere.clone())?;
