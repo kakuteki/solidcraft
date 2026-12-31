@@ -2974,6 +2974,86 @@ fn a_long_rib_fills_the_corner_at_a_slanted_walls_foot() {
     assert!((added - 24_000.0).abs() < 0.01, "{added}");
 }
 
+/// What a 2 mm rib of the region with these corners adds, by the shoelace rule.
+fn two_thick(corners: &[[f64; 2]]) -> f64 {
+    corners.iter().zip(corners.iter().cycle().skip(1)).map(|(p, q)| p[0] * q[1] - q[0] * p[1]).sum::<f64>().abs()
+}
+
+/// The corner at the foot of a wall that leans over the rib is filled too (#31260), where the line
+/// rises toward that wall: a triangle of air stayed there, 1 mm wide and 0.5 high on the first part.
+/// Walls of four slants, the foot sharp, with a chamfer or with a round, the line drawn from the walls,
+/// from inside them or short of them, the wall on either side and the line from either end.
+#[test]
+fn a_rib_fills_the_corner_at_the_foot_of_a_leaning_wall() {
+    let mut wrong = Vec::new();
+    let mut check = |lean: f64, foot: &[[f64; 2]], line: [[f64; 2]; 2], ends: [[f64; 2]; 2], extend: bool, turns: usize| {
+        // The left wall's face runs from (0, 8) through (lean, 60); the right one stands at x = 40.
+        let mut outline = vec![[-30.0, 0.0], [70.0, 0.0], [70.0, 60.0], [40.0, 60.0], [40.0, 8.0]];
+        outline.extend_from_slice(foot);
+        outline.extend([[lean * 62.0 / 52.0, 70.0], [-30.0, 70.0]]);
+        let mut region = vec![ends[0], ends[1], [40.0, 8.0]];
+        region.extend_from_slice(foot);
+        let mut line = line;
+        if turns % 2 == 1 {
+            for p in outline.iter_mut().chain(&mut line) {
+                p[0] = 40.0 - p[0];
+            }
+        }
+        if turns / 2 % 2 == 1 {
+            line.reverse();
+        }
+        let (added, want) = (slanted_rib_adds(&outline, line, &json!({"extend": extend})), two_thick(&region));
+        if (added - want).abs() >= 0.01 {
+            wrong.push(format!("lean {lean}, foot {foot:?}, {line:?}, extend {extend}: {added} against {want}"));
+        }
+    };
+    // The wall x = 12 (z - 8) / 52 and the line from (1.15, 26.08) to (44, 24.89).
+    let slope = (24.89 - 26.08) / (44.0 - 1.15);
+    let x = (26.08 - 1.15 * slope - 8.0) / (52.0 / 12.0 - slope);
+    let at = |x: f64| [x, 26.08 + slope * (x - 1.15)];
+    check(12.0, &[[0.0, 8.0]], [[1.15, 26.08], [44.0, 24.89]], [at(x), at(40.0)], false, 0);
+    let mut case = 0;
+    for lean in [4.0, 8.0, 12.0, 18.0] {
+        for (high, low) in [(26.0, 25.0), (34.0, 32.0), (42.0, 40.0)] {
+            // The corner of the foot is cut from 3 up the wall to 3 along the floor.
+            let (up, along) = ([lean * 3.0 / 52.0, 11.0], [3.0, 8.0]);
+            let round = (0..=12).map(|i| f64::from(i) / 12.0).map(|u| [(1.0 - u) * (1.0 - u) * along[0] + u * u * up[0], 8.0 + 3.0 * u * u]);
+            for foot in [vec![[0.0, 8.0]], vec![along, up], round.collect()] {
+                let (a, b) = ([lean * (high - 8.0) / 52.0, high], [40.0, low]);
+                for turns in 0..2 {
+                    let (before, after, extend) =
+                        [(0.0, 0.0, false), (3.0, 4.0, false), (-4.0, -5.0, true), (3.0, -5.0, true), (0.0, 4.0, true)][case % 5];
+                    case += 1;
+                    check(lean, &foot, line_past(a, b, before, after), [a, b], extend, turns + case);
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), case + 1, wrong.join("\n"));
+}
+
+/// On both sides of the line at once: a pocket through a block, its left side leaning by 12 over 52, is
+/// filled whole by a symmetric rib.
+#[test]
+fn a_rib_on_both_sides_fills_the_corner_at_a_leaning_walls_foot() {
+    let pocket = [[0.0, 8.0], [40.0, 8.0], [40.0, 86.0], [18.0, 86.0]];
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 80, "width": 30, "height": 120, "corner": [-20, -15, 0], "body_name": "Frame"}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "flip": "x", "name": "Pocket"}));
+    run(&mut s, "sketch.line", json!({"points": pocket, "closed": true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "Pocket", "distance": 20, "direction": "symmetric", "operation": "cut"}));
+    let empty = volume(&mut s);
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "flip": "x", "name": "Rib"}));
+    run(&mut s, "sketch.line", json!({"points": [[1, 26], [44, 25]], "ids": ["top"]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.rib", json!({"sketch": "Rib", "curves": ["top"], "thickness": 2, "symmetric": true}));
+    assert_eq!(s.model.state().bodies.len(), 1);
+    let added = volume(&mut s) - empty;
+    let want = two_thick(&pocket);
+    assert!((added - want).abs() < 0.01, "{added} against {want}");
+}
+
 /// Between two round bosses, the part of the first test: the same rib as with the line drawn from edge
 /// to edge, and no sliver at its faces, where the short boss stands 0.02 further off.
 #[test]
