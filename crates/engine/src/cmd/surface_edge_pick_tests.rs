@@ -185,6 +185,57 @@ fn a_boundary_surface_picked_on_a_corner_is_built_as_before() {
     }
 }
 
+/// A pick that a change of the outline brings to a corner, the body's box staying as it was: the step of an L
+/// moves from x = 30 to 20, and the edge at y = 20, picked at (20, 20), ends there. The surface from
+/// (10, 10, 60) stays on that edge; it went to the one at x = 20, 254.951 mm2.
+#[test]
+fn a_boundary_surface_keeps_its_edge_where_a_step_moves_to_its_pick() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "A", "expression": "30 mm"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "K"}));
+    let outline = json!([[0, 0], [40, 0], [40, 30], ["A", 30], ["A", 20], [0, 20]]);
+    run(&mut s, "sketch.line", json!({"points": outline, "closed": true, "infer": false}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "K", "distance": 10, "body_name": "B"}));
+    let u = json!([{"point": [10, 10, 60]}, {"edges": [[20, 20, 10]], "body": "B"}]);
+    run(&mut s, "surface.boundary", json!({"u": u, "body_name": "S"}));
+    for a in [30.0, 25.0, 20.0, 30.0] {
+        set(&mut s, "A", &format!("{a} mm"));
+        // A triangle on the edge, 10 across and 50 up from it.
+        let (got, want) = (area_of(&mut s, "S"), a / 2.0 * 2600.0_f64.sqrt());
+        assert!((got - want).abs() < 1e-6, "{a}: {got}, not {want}");
+    }
+}
+
+/// `corner-picks-0.77.0.sc`, whose picks have names and no places, as 0.75.0 to 0.77.0 saved them: a surface
+/// between two edges of a block, picked at the middle and then on a corner, 20 wide, and one picked at
+/// the foot of a half round. Both lie on an edge beside the named one. They open and build as they were,
+/// with nothing said; once its edges are picked again, the block's surface stays on them.
+#[test]
+fn a_design_saved_by_0_77_0_with_picks_on_corners_builds_as_it_did() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/corner-picks-0.77.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    let recheck = s.settle_recheck(true).join(" ");
+    assert!(!recheck.contains("differently"), "{recheck}");
+    assert!(s.doc.features.iter().all(|f| f.edge_refs.is_empty()));
+    let mut again = saved_and_opened(&s, |_| {});
+    for s in [&mut s, &mut again] {
+        for (name, want) in [("Across", 380.604593), ("Fan", 1480.080076)] {
+            let got = area_of(s, name);
+            assert!((got - want).abs() < 1e-3, "{name}: {got}, not {want}");
+            assert_eq!(said(s, name), "", "{name}");
+        }
+    }
+    let u = json!([{"edges": [[10, 100, 0]], "body": "Block"}, {"edges": [[10, 130, 10]], "body": "Block"}]);
+    redefine(&mut s, "Across", "surface.boundary", &json!({"u": u, "body_name": "Across"}));
+    for w in [20.0, 10.0, 40.0] {
+        set(&mut s, "W", &format!("{w} mm"));
+        let got = area_of(&mut s, "Across");
+        assert!((got - w * 1000.0_f64.sqrt()).abs() < 1e-6, "{w} wide: {got}");
+    }
+}
+
 /// An extension picked where the seam between two faces of a sheet meets its rim is of the rim, also when
 /// the sheet changes: only a free edge can be extended. The name of this pick is the seam's. A straight
 /// side L long (20) and a quarter round of radius 10, 12 high, each 5 higher.

@@ -1,0 +1,1 @@
+| `crates/engine/src/tests/fixtures/corner-picks-0.77.0.sc` | SolidCraft contributors | made for the test, not from anyone's model: a block and a half round with a boundary surface on an edge of each, saved with SolidCraft 0.77.0 | MIT OR Apache-2.0 |
