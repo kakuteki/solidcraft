@@ -1728,36 +1728,6 @@ fn rib_tool(
         }
         Ok(out)
     };
-    // Where a step of the wall's far side goes, found at the curve's point `at`: a little on toward the
-    // sample `end`, where the runs are the shorter ones, if the body is solid there across the whole
-    // thickness, from as near the curve as the `short` run ends to as far as the `long` one goes. A
-    // sample on the body's face, or but a hair in, leaves no room for that: then a little on from it
-    // toward the one after, `next`, in its stead, and with the run there.
-    let into_solid = |at: Vec2, end: Vec2, next: Option<Vec2>, n: Vec2, (short, long): (f64, f64)| -> Result<Option<(Vec2, Option<f64>)>> {
-        let solid = |into: Vec2| -> Result<bool> {
-            for k in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                if !entry(into, n, limit, t_lo + k * t)?.is_some_and(|(h, out)| h <= short && out >= long) {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        };
-        let (room, little) = (at.dist(end), t * 0.05);
-        if let Some(next) = next
-            && room < little
-            && end.dist(next) > 2.0 * little
-        {
-            let into = end.lerp(next, little / end.dist(next));
-            if solid(into)? {
-                return Ok(Some((into, Some(across(into, n)?.clamp(short, long)))));
-            }
-        }
-        if room <= tol {
-            return Ok(None);
-        }
-        let into = at.lerp(end, (little / room).min(0.5));
-        Ok(solid(into)?.then_some((into, None)))
-    };
     // The run across the plane at each sample, toward `n`, and the wall's far side those runs reach;
     // with `follow`, along the walls the curves go into (see `beside_edge`). Whether it does anywhere.
     let run_across = |n: Vec2, follow: bool| -> Result<(Vec<(Vec2, f64)>, Vec<Vec2>, bool)> {
@@ -1818,21 +1788,11 @@ fn rib_tool(
             // the outline does not cut a wedge off the corner there. Looked for wherever the run
             // changes more steeply than 45° between samples, whatever the thickness: samples are
             // about a quarter of the thickness apart, so a jump of under `t` is still a corner.
-            // So does a curve drawn on into the wall, without a run-on (#31260).
-            let steep = wall.last().copied().filter(|(q0, h0)| (h - h0).abs() > q0.dist(*q).max(tol));
-            let looks = goes_in || extend.contains(&true) && held.is_none();
-            // Whether the line between the ends of the two samples' runs leaves the part: a crack of
-            // air beside the wall. Not looked for in a lip thinner than the overlap, where the far side
-            // would come down onto the curve; and where the rib was refused without the crack, it stays.
-            let cracked = match steep {
-                Some((q0, h0)) if follow && held.is_none() && h.min(h0) >= 0.5 * overlap => {
-                    !joined((1.0, q0 + n * h0), (2.0, *q + n * h))? && !rib_step_off_the_edge()
-                }
-                _ => false,
-            };
-            let mut in_its_stead = false;
-            if let Some((q0, h0)) = steep
-                && (looks || cracked)
+            // So does a curve drawn on into the wall, without a run-on: found only where the wall
+            // is not square to it, and the rib fills out to it (#31260).
+            if let Some(&(q0, h0)) = wall.last()
+                && (h - h0).abs() > q0.dist(*q).max(tol)
+                && (goes_in || extend.contains(&true) && held.is_none())
             {
                 let (mut lo, mut hi, mut h_lo, mut h_hi) = (0.0, 1.0, h0, h);
                 for _ in 0..12 {
@@ -1852,17 +1812,8 @@ fn rib_tool(
                 // A step only where the run really jumps; a steep but smooth face keeps its slope.
                 // One point of the curve for both sides of the jump: a step straight across, not two
                 // curve points a hair apart, which a thin rib's outline could not close (#16874's tray).
-                // Without a jump the runs get shorter along a wall that is square to the curve but for
-                // a little: a step there too, if the wall is solid that near.
-                let jumps = (h_hi - h_lo).abs() > 0.5 * (h - h0).abs();
-                if !jumps {
-                    (h_lo, h_hi) = (h0, h);
-                }
-                let mut at = q0.lerp(*q, 0.5 * (lo + hi));
-                let (short, long, end, other) = if h_lo < h_hi { (h_lo, h_hi, q0, *q) } else { (h_hi, h_lo, *q, q0) };
-                let next = if h_lo < h_hi { wall.iter().rev().nth(1).map(|(q, _)| *q) } else { along.get(i + 1).copied() };
-                let into = into_solid(at, end, next.filter(|_| cracked), n, (short, long))?;
-                if jumps && looks || cracked && into.is_some() {
+                if (h_hi - h_lo).abs() > 0.5 * (h - h0).abs() {
+                    let mut at = q0.lerp(*q, 0.5 * (lo + hi));
                     // The jump is found to a hair, so a step there would stand a hair beside the
                     // body's face that makes it, too near for the join to tell the two apart. It
                     // goes a little into the material instead, on the side of the shorter run, where
@@ -1871,11 +1822,20 @@ fn rib_tool(
                     // unless the rib was refused with it there: then it goes the other way, off the
                     // hole's edge, and the shorter run a little deeper, so that it still ends in the
                     // face and not in a notch before it (#43908).
+                    let (short, long, end, other) = if h_lo < h_hi { (h_lo, h_hi, q0, *q) } else { (h_hi, h_lo, *q, q0) };
                     let mut deeper = 0.0;
+                    let room = at.dist(end);
+                    let into = at.lerp(end, (t * 0.05 / room.max(tol)).min(0.5));
+                    let mut solid = room > tol;
+                    if solid {
+                        for k in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                            solid = solid && entry(into, n, limit, t_lo + k * t)?.is_some_and(|(h, out)| h <= short && out >= long);
+                        }
+                    }
                     // A wall that is not square to the curve leaves that edge beside it in the open:
                     // the rib fills out to the wall there (#31260).
                     let mut beside: Vec<(f64, Vec2)> = Vec::new();
-                    if goes_in && into.is_none() {
+                    if goes_in && !solid {
                         let (_, dir) = cad_geom::vec_geom::end_directions(&[other, end], chord);
                         beside = beside_edge(at, n, long, dir)?;
                         // Where the rib was refused with that, the edge stays straight, as before.
@@ -1883,21 +1843,13 @@ fn rib_tool(
                             beside.clear();
                         }
                     }
-                    if let Some((into, instead)) = into {
-                        at = into;
-                        if let Some(run) = instead {
-                            if h_lo < h_hi {
-                                h_lo = run;
-                                wall.pop();
-                                far.pop();
-                            } else {
-                                h_hi = run;
-                                in_its_stead = true;
-                            }
+                    if room > tol {
+                        if solid {
+                            at = into;
+                        } else if beside.is_empty() && extend.contains(&true) && rib_step_off_the_edge() && at.dist(other) > tol {
+                            at = at.lerp(other, (t * 0.003 / at.dist(other)).min(0.5));
+                            deeper = (t * 0.01).min(0.5 * (long - short));
                         }
-                    } else if at.dist(end) > tol && beside.is_empty() && extend.contains(&true) && rib_step_off_the_edge() && at.dist(other) > tol {
-                        at = at.lerp(other, (t * 0.003 / at.dist(other)).min(0.5));
-                        deeper = (t * 0.01).min(0.5 * (long - short));
                     }
                     let (d_lo, d_hi) = if h_lo < h_hi { (deeper, 0.0) } else { (0.0, deeper) };
                     let filled = !beside.is_empty();
@@ -1918,8 +1870,7 @@ fn rib_tool(
                         }
                     }
                     let mut beside: Vec<Vec2> = beside.into_iter().map(|(_, p)| p).collect();
-                    // Without Extend ends only where the line between the two samples leaves a crack.
-                    if filled || extend.contains(&true) || cracked && into.is_some() {
+                    if filled || extend.contains(&true) {
                         wall.push((at, h_lo + d_lo));
                         wall.push((at, h_hi + d_hi));
                         // Along the wall beside the longer run, which then stands for the shorter one.
@@ -1937,32 +1888,10 @@ fn rib_tool(
                             }
                         }
                     }
-                } else if cracked && !jumps {
-                    // Else along that wall, round the corner at its foot.
-                    let met = |k: f64| match across(q0.lerp(*q, k - 1.0), n) {
-                        Ok(h) => Ok(Some((q0.lerp(*q, k - 1.0) + n * h, h))),
-                        Err(e @ DocError::Kernel(kernel::KernelError::Stopped(_))) => Err(e),
-                        Err(_) => Ok(None),
-                    };
-                    let mut corner = Vec::new();
-                    if follow_wall((1.0, q0 + n * h0), (2.0, *q + n * h), WALL_HALVINGS, &met, &joined, &mut corner)? {
-                        for (k, p) in corner {
-                            let (c, k) = (q0.lerp(*q, k - 1.0), k - 1.0);
-                            let run = p.dist(c);
-                            // None short of that line: it can bridge a pocket beside the wall.
-                            if run >= h0 + (h - h0) * k {
-                                wall.push((c, run));
-                                far.push(p);
-                            }
-                        }
-                    }
                 }
             }
-            // Not where a step stands in this sample's stead.
-            if !in_its_stead {
-                wall.push((*q, h));
-                far.push(*q + n * h);
-            }
+            wall.push((*q, h));
+            far.push(*q + n * h);
         }
         Ok((wall, far, followed))
     };
