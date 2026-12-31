@@ -48,6 +48,9 @@ impl Session {
     /// it. Called with the command's change evaluated and its names not yet stored; evaluates again only
     /// where a name clashed.
     pub(crate) fn number_pieces_past_later_bodies(&mut self) {
+        if self.doc.next_id > 0 {
+            return;
+        }
         // An edited feature is tried beside its old self, whose names are its own.
         if self.redefining.is_some() || self.model.is_stale() || self.deferred_dirty || self.live_drag {
             return;
