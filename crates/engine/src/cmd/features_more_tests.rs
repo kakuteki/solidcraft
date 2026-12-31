@@ -3236,6 +3236,34 @@ fn a_rib_beside_an_almost_upright_wall_leaves_no_crack() {
     assert!(wrong.is_empty(), "{} of {case}:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// With its thickness to one side (#31936) no crack stays either: the wall the line is drawn into has to
+/// be solid where the rib is, not on the other side of the line. It is upright and turns by 0.05 across
+/// the thickness, so the rib is 40 wide at the sketch, a little more or less at its other face, and
+/// halfway between the two on average; 12 high. The rib stands against a plate in the second part.
+#[test]
+fn a_one_sided_rib_drawn_into_an_upright_wall_leaves_no_crack() {
+    let mut wrong = Vec::new();
+    for side in ["side1", "side2"] {
+        for thick in [2.0, 3.0, 5.0] {
+            for into in [0.02, 0.1, 3.0] {
+                let options = json!({"thickness": thick});
+                let line = [[-3.0, 20.0], [40.0 + into, 20.0]];
+                let mut s = floor_to_a_turned_wall(0.05);
+                let turned = one_sided_rib_adds(&mut s, side, line, &options);
+                let wide = 40.0 + 0.05 * thickness_along_y(&s, side) * thick / 2.0;
+                let mut s = part_beside_its_sketch(&floor_between_walls(0.0, 0.0, &[[40.0, 8.0]]), side, true);
+                let against = one_sided_rib_adds(&mut s, side, line, &options);
+                for (part, added, want) in [("turned", turned, 12.0 * wide * thick), ("against a plate", against, 480.0 * thick)] {
+                    if (added - want).abs() >= 0.02 {
+                        wrong.push(format!("{part}, {side}, {thick} thick, {into} into the wall: {added} against {want}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 36:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 #[test]
 fn emboss_and_deboss_on_a_face() {
     let mut s = Session::default();
