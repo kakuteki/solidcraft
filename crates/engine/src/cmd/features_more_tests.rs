@@ -3188,7 +3188,7 @@ fn a_rib_on_both_sides_fills_the_corner_at_a_leaning_walls_foot() {
     run(&mut s, "sketch.create", json!({"plane": "XZ", "flip": "x", "name": "Pocket"}));
     run(&mut s, "sketch.line", json!({"points": pocket, "closed": true}));
     run(&mut s, "sketch.finish", json!({}));
-    run(&mut s, "solid.extrude", json!({"sketch": "Pocket", "distance": 20, "direction": "symmetric", "operation": "cut"}));
+    run(&mut s, "solid.extrude", json!({"sketch": "Pocket", "distance": 40, "direction": "symmetric", "operation": "cut"}));
     let empty = volume(&mut s);
     run(&mut s, "sketch.create", json!({"plane": "XZ", "flip": "x", "name": "Rib"}));
     run(&mut s, "sketch.line", json!({"points": [[1, 26], [44, 25]], "ids": ["top"]}));
@@ -3198,6 +3198,28 @@ fn a_rib_on_both_sides_fills_the_corner_at_a_leaning_walls_foot() {
     let added = volume(&mut s) - empty;
     let want = two_thick(&pocket);
     assert!((added - want).abs() < 0.01, "{added} against {want}");
+}
+
+/// To one side of its line (#31936) too, drawn in the part's flat side or in the face of a plate the
+/// rib stands against: the first part of [`a_rib_fills_the_corner_at_the_foot_of_a_leaning_wall`], the
+/// line falling from 26 up the leaning wall to 25 up the other.
+#[test]
+fn a_one_sided_rib_fills_the_corner_at_a_leaning_walls_foot() {
+    let outline = [[-30.0, 0.0], [70.0, 0.0], [70.0, 60.0], [40.0, 60.0], [40.0, 8.0], [0.0, 8.0], [12.0 * 62.0 / 52.0, 70.0], [-30.0, 70.0]];
+    let (a, b) = ([12.0 * 18.0 / 52.0, 26.0], [40.0, 25.0]);
+    let want = two_thick(&[a, b, [40.0, 8.0], [0.0, 8.0]]);
+    let mut wrong = Vec::new();
+    for (side, back) in [("side1", false), ("side2", false), ("side1", true), ("side2", true)] {
+        for (before, after, extend) in [(0.0, 0.0, false), (3.0, 4.0, false), (-4.0, -5.0, true)] {
+            let line = line_past(a, b, before, after);
+            let mut s = part_beside_its_sketch(&outline, side, back);
+            let added = one_sided_rib_adds(&mut s, side, line, &json!({"extend": extend}));
+            if (added - want).abs() >= 0.01 {
+                wrong.push(format!("{side}, back {back}, {line:?}, extend {extend}: {added} against {want}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 12:\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// Between two round bosses, the part of the first test: the same rib as with the line drawn from edge
