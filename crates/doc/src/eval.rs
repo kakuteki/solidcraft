@@ -48650,6 +48650,16 @@ pub fn face_point_names(doc: &Document, st: &ModelState, kind: &FeatureKind, com
                 *name = if own_name.is_empty() { slot_face_name(kind, slot, st, *p) } else { own_name };
             }
         }
+        // Unstitch takes a pick up to a pick's reach off its face, farther than a name is looked for:
+        // such a pick names the face it takes as well.
+        if let FeatureKind::Unstitch { body, .. } = kind
+            && let Some(b) = st.body(body).filter(|b| !b.body.is_mesh())
+        {
+            for (name, p) in names.iter_mut().zip(&pts).filter(|(name, _)| name.is_empty()) {
+                let face = b.body.face_at(*p, crate::appearance::pick_tolerance(b));
+                *name = face.and_then(|face| b.picked_face_name(face, *p)).unwrap_or_default();
+            }
+        }
         // Offset Faces on every piece of a split face names the face itself, so the list follows
         // it when an edit changes its pieces (#29170).
         if matches!(kind, FeatureKind::OffsetFace { .. }) {

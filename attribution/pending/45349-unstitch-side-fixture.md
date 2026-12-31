@@ -1,0 +1,1 @@
+| `crates/engine/src/tests/fixtures/unstitch-side-0.78.0.sc` | SolidCraft contributors | made for the test, not from anyone's model: a block with its side taken out by Unstitch and thickened to a plate, saved with SolidCraft 0.78.0 | MIT OR Apache-2.0 |

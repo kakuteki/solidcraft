@@ -7601,6 +7601,28 @@ fn a_surface_tool_face_is_a_pick_on_its_own_body() {
     }
 }
 
+/// The faces an Unstitch takes out are face picks on its body (#45349); the edges it opens are none.
+#[test]
+fn an_unstitchs_faces_are_picks_on_its_body() {
+    for (picks, points, bodies) in [
+        (
+            serde_json::json!({"faces": [[1, 2, 3], [4, 5, 6]]}),
+            vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)],
+            [Some("B"), Some("B"), None],
+        ),
+        (serde_json::json!({"edges": [[1, 2, 3]]}), Vec::new(), [None, None, None]),
+        (serde_json::json!({}), Vec::new(), [None, None, None]),
+    ] {
+        let mut kind = serde_json::json!({"type": "unstitch", "body": "B"});
+        for (key, value) in picks.as_object().unwrap() {
+            kind[key.as_str()] = value.clone();
+        }
+        let kind: FeatureKind = serde_json::from_value(kind).unwrap();
+        assert_eq!(kind.face_points(), points, "{kind:?}");
+        assert_eq!([0, 1, 2].map(|slot| kind.face_slot_body(slot)), bodies, "{kind:?}");
+    }
+}
+
 /// Surface Fillet and Chamfer name and find each pick on its own body (#769): `a` on `a.body`,
 /// `b` on `b.body`, never on another body with a face at the same point.
 #[test]

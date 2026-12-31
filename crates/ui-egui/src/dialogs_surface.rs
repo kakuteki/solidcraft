@@ -3030,7 +3030,21 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind, frame: &Mat, face_names: 
             } else if faces.is_empty() {
                 vec![Sel::Body { name: body.to_string() }]
             } else {
-                faces.iter().filter_map(|p| crate::dialogs::saved_face_sel(s, Some(body.as_ref()), p.0)).collect()
+                // A face an Unstitch saved the name of, where it is now (#45349). One that is gone is
+                // left out, to be picked again.
+                let st = s.model.state();
+                let named = |name: &str, p: Vec3| -> Option<Sel> {
+                    let (index, now) = solidcraft_engine::doc::naming::face_pick_on_body(&st, body.as_ref(), name, p)?;
+                    match crate::dialogs::face_sel_on(s, Some(body.as_ref()), now)? {
+                        Sel::Face { body, point, .. } => Some(Sel::Face { body, index, point }),
+                        other => Some(other),
+                    }
+                };
+                let sel = |(i, p): (usize, &Position)| match face_names.get(i).filter(|name| !name.is_empty()) {
+                    Some(name) => named(name, p.0),
+                    None => crate::dialogs::saved_face_sel(s, Some(body.as_ref()), p.0),
+                };
+                faces.iter().enumerate().filter_map(sel).collect()
             };
             (if matches!(kind, FeatureKind::Unstitch { .. }) { Surf::Unstitch } else { Surf::ReverseNormal }, vec![sels])
         }

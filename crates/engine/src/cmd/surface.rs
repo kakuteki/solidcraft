@@ -23483,3 +23483,7 @@ mod tests {
 #[cfg(test)]
 #[path = "surface_edge_pick_tests.rs"]
 mod edge_pick_tests;
+
+#[cfg(test)]
+#[path = "surface_unstitch_tests.rs"]
+mod unstitch_tests;

@@ -4281,6 +4281,35 @@ fn unstitch_edges_survive_edit_feature_in_a_moved_part() {
     assert_eq!(app.session.doc.feature(feature.id).unwrap().kind, feature.kind);
 }
 
+/// Edit Feature of an Unstitch opens with the faces it takes out where they are now, also in a moved
+/// part, and OK without a change keeps them (#45349). The part is at (20, 30, 40) and its block, 30 deep
+/// and 10 high, grew from 40 to 60 long: the side is at x = 80 where it was picked at 60.
+#[test]
+fn unstitch_dialog_reopens_on_the_faces_that_moved() {
+    let mut app = app_with(json!([
+        {"command":"parameters.add","params":{"name":"W","expression":"40 mm"}},
+        {"command":"component.create","params":{"name":"Part","grounded":false}},
+        {"command":"occurrence.move","params":{"occurrence":"Part:1","translate":[20,30,40],"axis":[0,0,1],"angle":"0 deg"}},
+        {"command":"solid.box","params":{"corner":[0,0,0],"length":"W","width":30,"height":10,"operation":"new","body_name":"B"}},
+        {"command":"surface.unstitch","params":{"body":"B","faces":[[60,45,45],[40,45,50]],"name":"Take"}}
+    ]));
+    app.session.execute("parameters.change", &json!({"name":"W","expression":"60 mm"})).unwrap();
+    let take = app.session.doc.find_feature("Take").unwrap().id;
+    let names = app.session.doc.feature(take).unwrap().face_names.clone();
+    assert!(names.len() == 2 && names.iter().all(|name| !name.is_empty()), "{names:?}");
+    let marker = app.session.doc.marker;
+    let before = app.session.doc.feature_index(take).unwrap();
+    app.session.execute("timeline.roll_to", &json!({"position":before})).unwrap();
+    let dialog = crate::dialogs::for_feature(&app, take, marker).unwrap();
+    let at: Vec<Vec3> = dialog.inputs[0].items.iter().filter_map(|sel| if let Sel::Face { point, .. } = sel { Some(*point) } else { None }).collect();
+    assert!(at.len() == 2 && (at[0].x - 80.0).abs() < 1e-6 && (at[1].z - 50.0).abs() < 1e-6, "{at:?}");
+    let sent = apply_commands(&app, &dialog).unwrap().remove(0);
+    assert_eq!((sent.0.as_str(), &sent.1["command"]), ("timeline.redefine", &json!("surface.unstitch")), "{}", sent.1);
+    app.session.execute("timeline.roll_to", &json!({"position":marker})).unwrap();
+    app.session.execute(&sent.0, &sent.1).unwrap();
+    assert_eq!(app.session.doc.feature(take).unwrap().face_names, names);
+}
+
 /// Unstitch takes edges too: a square tube opened along one of its upright edges stays one body.
 /// The body picked beside the edge changes nothing. A face with an edge, or an edge of another
 /// body, is refused. An edit shows the edge again, takes a second one, and faces in their place.

@@ -4493,6 +4493,8 @@ pub enum FeatureKind {
     /// them (each set cut off a surface body of its own). Designs saved before have none.
     Unstitch {
         body: BodyName,
+        // The faces are picked (and named), so the feature takes out those (#45349).
+        #[walk(picks_faces)]
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         faces: Vec<Position>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

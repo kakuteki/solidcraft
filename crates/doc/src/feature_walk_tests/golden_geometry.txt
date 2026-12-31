@@ -313,6 +313,7 @@ surface_morph
   face points: [0, 0, 0], [0, 0, 0], [0, 0, 0]
 unstitch
   moves: edges[0][0], edges[0][1], edges[0][2], faces[0][0], faces[0][1], faces[0][2]
+  face points: [10, 10.5, 10.25]
 reverse_normal
   moves: faces[0][0], faces[0][1], faces[0][2]
 surface_untrim

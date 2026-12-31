@@ -1848,7 +1848,12 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
         } else if matches!(kind, FeatureKind::Hole { .. }) {
             hole_face_names(s, p, &kind)?
         } else {
-            solidcraft_doc::face_point_names(&s.doc, &s.model.state(), &kind, s.active_component)?
+            let state = s.model.state();
+            let mut names = solidcraft_doc::face_point_names(&s.doc, &state, &kind, s.active_component)?;
+            if let Some(old) = s.redefining.and_then(|id| s.doc.feature(id)) {
+                super::edit::keep_unstitched_face_names(&state, old, &kind, &mut names);
+            }
+            names
         }
     };
     // Primitives have no `targets` of their own: their `targets` are the bodies taking part (#259).
