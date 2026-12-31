@@ -5999,6 +5999,8 @@ fn fingerprint(doc: &Document, prev: u64, f: &Feature, vals: &BTreeMap<String, V
             // So do those whose curves run on into a slanted wall, or end on one on both sides
             // (#31260).
             "rib-fills-where-it-goes-in-31260".hash(&mut h);
+            // And those with a leaning wall, whose foot they left open.
+            "rib-corner-at-a-walls-foot".hash(&mut h);
         }
     }
     if matches!(f.kind, FeatureKind::Rib { symmetric: true, .. }) {
