@@ -68,7 +68,7 @@ pub(crate) fn mark(doc: &mut Document) {
     let marked: Vec<u64> = doc.features.iter().filter(|f| !lone_pieces(f).is_empty()).filter(|f| !was_strips(doc, f)).map(|f| f.id).collect();
     for id in marked {
         if let Some(FeatureKind::Sketch { sketch, .. }) = doc.feature_mut(id).map(|f| &mut f.kind) {
-            sketch.one_wall_loops = true;
+            sketch.one_wall_loops = false;
         }
     }
 }
