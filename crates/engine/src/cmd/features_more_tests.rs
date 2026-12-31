@@ -2873,6 +2873,14 @@ fn a_rib_fills_out_to_a_slanted_wall_wherever_its_line_ends() {
     assert!(wrong.is_empty(), "{} of 50:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+#[test]
+fn probe_31260() {
+    let outline = floor_between_walls(-6.0, 6.0, &[[40.0, 8.0]]);
+    let line = line_past([-6.0, 60.0], [46.0, 26.0], -5.0, -6.0);
+    let added = slanted_rib_adds(&outline, line, &json!({"extend": true}));
+    println!("PROBE31260 added {added} of 3220");
+}
+
 /// With a round of 6 at the low wall's foot the rib follows it: the region is smaller by the
 /// corner outside the round, 36 - 9 pi.
 #[test]

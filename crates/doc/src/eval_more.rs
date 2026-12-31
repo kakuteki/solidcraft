@@ -1579,7 +1579,15 @@ fn rib_tool(
         }
         let (_, way) = cad_geom::vec_geom::end_directions(&[a.1, b.1], chord);
         let slack = if a.0 <= 0.0 { nudge.max(0.05 * t) } else { nudge };
-        Ok(entry(a.1, way, l, 0.0)?.is_some_and(|(from, out)| from <= slack && out >= l - nudge))
+        let found = entry(a.1, way, l, 0.0)?;
+        let yes = found.is_some_and(|(from, out)| from <= slack && out >= l - nudge);
+        if !yes {
+            eprintln!(
+                "PROBE31260 joined no: {a:?} to {b:?}, l {l}, entry {found:?}, slack {slack}, nudge {nudge}, fallback {:?}",
+                probes.iter().map(|p| p.fallback.get()).collect::<Vec<_>>()
+            );
+        }
+        Ok(yes)
     };
     // The points along the wall beside the edge from `at` to `at + n * h`, each with how far along the
     // edge its run on starts, from the curve's side to the floor's, where the curve goes into that wall, or a wall on both sides of the curves ends on it.
@@ -1594,7 +1602,10 @@ fn rib_tool(
             let (p, off) = if i == PARTS {
                 (at + n * s, 0.0)
             } else {
-                let Some(found) = point(s)? else { return Ok(Vec::new()) };
+                let Some(found) = point(s)? else {
+                    eprintln!("PROBE31260 nothing met: part {i}, s {s}, from {:?} along {dir:?}, at {at:?}, h {h}", at + n * s);
+                    return Ok(Vec::new());
+                };
                 found
             };
             // The edge has come to the material it ends in: the floor, or the wall opposite.
@@ -1602,6 +1613,11 @@ fn rib_tool(
             let had = out.len();
             if !follow_wall(last, (s, p), WALL_HALVINGS, &point, &joined, &mut out)? {
                 if !end {
+                    eprintln!(
+                        "PROBE31260 not joined: part {i}, from {last:?} to {:?}, off {off}, at {at:?}, h {h}, n {n:?}, dir {dir:?}, added {:?}",
+                        (s, p),
+                        out.get(had..)
+                    );
                     return Ok(Vec::new());
                 }
                 out.truncate(had);
@@ -1614,6 +1630,7 @@ fn rib_tool(
             wedge = wedge || off > 0.01 * t;
             last = (s, p);
         }
+        eprintln!("PROBE31260 beside_edge at {at:?} h {h}: wedge {wedge}, {} points, first {:?}, last {:?}", out.len(), out.first(), out.last());
         Ok(if wedge { out } else { Vec::new() })
     };
     // Whether an end's edge touches the body. A curve often ends exactly on the wall's top edge,
@@ -1784,6 +1801,10 @@ fn rib_tool(
                         }
                     }
                     let (d_lo, d_hi) = if h_lo < h_hi { (deeper, 0.0) } else { (0.0, deeper) };
+                    eprintln!(
+                        "PROBE31260 jump at {at:?} between {q0:?} {h0} and {q:?} {h}: lo {h_lo} hi {h_hi}, goes_in {goes_in}, solid {solid}, beside {}, follow {follow}, sample {i} of {samples}",
+                        beside.len()
+                    );
                     let filled = !beside.is_empty();
                     followed |= filled;
                     if let Some(way) = beside.first().map(|(s, p)| (at, p.dist(at + n * *s).max(tol), 0.5 * s)) {
@@ -1837,6 +1858,10 @@ fn rib_tool(
             kernel::affine::loop_crosses_itself(&lp, 1e-9) == Some(true)
         };
         let (wall, far, followed) = run_across(n, true)?;
+        if followed {
+            eprintln!("PROBE31260 followed: crosses {}, wall {wall:?}", crosses(&wall, &far));
+            eprintln!("PROBE31260 far {far:?}");
+        }
         // In a wall so thin where the curve goes in (a lip, a peak) that the two ways into it, down from
         // the curve and along it from the edge, meet, the outline would cross itself: the edge stays
         // straight there, unless that crosses too.
