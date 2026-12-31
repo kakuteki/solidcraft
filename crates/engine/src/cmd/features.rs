@@ -1791,12 +1791,13 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
         // whether it is the one picked (#37158). Redefined, they keep both for a pick sent as it was
         // saved. The Extend window sends an edge the feature has gone over to as a new pick, by the
         // point it shows it at.
-        // So do a Ruled Surface and a Surface Loft, which refuse an edge that is gone (#45352).
+        // So do a Ruled Surface, a Surface Loft and a Blend Surface, which refuse an edge that is gone (#45352).
         FeatureKind::Patch { .. }
         | FeatureKind::SurfaceNetwork { .. }
         | FeatureKind::SurfaceExtend { .. }
         | FeatureKind::SurfaceRuled { .. }
-        | FeatureKind::SurfaceLoft { .. } => {
+        | FeatureKind::SurfaceLoft { .. }
+        | FeatureKind::SurfaceBlend { .. } => {
             let old = s.redefining.and_then(|id| s.doc.feature(id));
             solidcraft_doc::surface_edge_picks(&s.doc, &s.model.state(), s.active_component, &kind, false, old)
         }

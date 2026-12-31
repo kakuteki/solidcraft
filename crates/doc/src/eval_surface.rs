@@ -1007,20 +1007,25 @@ pub(super) fn eval(
         FeatureKind::SurfaceBlend { from, to, continuity, bulge, align, seam, stitch } => {
             // Each rim is found where its body is shown, as Trim's cutting body is: the model as
             // seen from this feature's component (a body is kept in its own frame).
-            let (a, b) = {
+            let mut doubts = Doubts::default();
+            let ((a, from_edges), (b, to_edges)) = {
                 let tst = crate::eval::state_in_frame(doc, st, f.component)?;
-                let a = tst.body(&from.body).ok_or_else(|| DocError::Unknown(format!("body `{}`", from.body)))?.body.clone();
-                let b = tst.body(&to.body).ok_or_else(|| DocError::Unknown(format!("body `{}`", to.body)))?.body.clone();
-                (a, b)
+                // A side's body, and its picks where their edges are now (#45352).
+                let mut read = |side: &crate::BlendSide, first: usize| -> Result<(kernel::Body, Vec<Vec3>)> {
+                    let on = tst.body(&side.body).ok_or_else(|| DocError::Unknown(format!("body `{}`", side.body)))?;
+                    Ok((on.body.clone(), followed(&[on], Held::of(f, first, side.edges.len()), &side.edges, &mut doubts)?))
+                };
+                (read(from, 0)?, read(to, from.edges.len())?)
             };
             if from.edges.is_empty() || to.edges.is_empty() {
                 return Err(DocError::Invalid("a blend needs a chain of edges at each end".into()));
             }
+            doubts.refuse_lost(&f.name)?;
             let (made, gap) = kernel::blend_between(
                 &a,
-                &crate::plain(&from.edges),
+                &from_edges,
                 &b,
-                &crate::plain(&to.edges),
+                &to_edges,
                 *continuity,
                 *bulge,
                 align.map(|[p, q]| [p.0, q.0]),
@@ -1031,6 +1036,7 @@ pub(super) fn eval(
             if gap > 1e-9 {
                 *warning = Some(format!("the blend's boundary lies up to {gap:.4} mm from the edges it was built on"));
             }
+            doubts.say(warning);
             let name = new_name(st, f, 0);
             // A stitched blend takes the place of both bodies it joins; otherwise it is a new
             // surface body of its own.
@@ -2683,7 +2689,7 @@ fn patch_pick_bodies(st: &ModelState, first: usize) -> Vec<&ModelBody> {
 }
 
 /// What a surface feature along a body's edges (a patch on a loop of them, a boundary surface, an
-/// extension, a ruled surface, a surface loft from them) keeps of the edges picked for it in `st` (the model before it), so they are found again when a change before
+/// extension, a ruled surface, a surface loft or a blend from them) keeps of the edges picked for it in `st` (the model before it), so they are found again when a change before
 /// it moves them (#33103): where each is (`Feature::edge_refs`, #37158) and its name
 /// (`Feature::edge_names`), one of each a pick. A patch: its loop's edges, then the edges with a
 /// continuity of their own. A boundary surface: the edges of its U curves, then of its V curves.
@@ -2740,6 +2746,14 @@ pub fn surface_edge_picks(
             let st = shown.as_deref().unwrap_or(st);
             for s in sections {
                 keep(s.body.as_ref().and_then(|name| st.body(name)).as_slice(), s.body.as_ref(), &s.edges);
+            }
+        }
+        // The same for a blend's two sides.
+        FeatureKind::SurfaceBlend { from, to, .. } => {
+            let shown = crate::eval::state_in_frame(doc, st, component).ok();
+            let st = shown.as_deref().unwrap_or(st);
+            for side in [from, to] {
+                keep(st.body(&side.body).as_slice(), Some(&side.body), &side.edges);
             }
         }
         _ => {}

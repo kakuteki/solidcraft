@@ -3441,6 +3441,7 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
         }
         FeatureKind::SurfaceExtend { .. } | FeatureKind::SurfaceRuled { .. } => vec![sets_path(set, "body") || sets_path(set, "edges")],
         FeatureKind::SurfaceLoft { sections, .. } => vec![sets_path(set, "sections"); sections.len()],
+        FeatureKind::SurfaceBlend { .. } => vec![sets_path(set, "from"), sets_path(set, "to")],
         _ => Vec::new(),
     };
     let resent = sent_lists.iter().any(|sent| *sent);
@@ -5560,6 +5561,9 @@ fn surface_edge_picks(kind: &FeatureKind) -> Option<SurfaceEdgePicks> {
         }
         FeatureKind::SurfaceLoft { sections, .. } => {
             Some((true, sections.iter().map(|s| (s.body.as_ref().map(|b| b.0.clone()), solidcraft_doc::plain(&s.edges))).collect()))
+        }
+        FeatureKind::SurfaceBlend { from, to, .. } => {
+            Some((true, [from, to].map(|s| (Some(s.body.to_string()), solidcraft_doc::plain(&s.edges))).into()))
         }
         _ => None,
     }
