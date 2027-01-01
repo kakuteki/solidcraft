@@ -51,9 +51,10 @@
 //! window's sides): then the edges the first blends find must run no further than the picked
 //! edges' ends ([`run_no_further`]), and where that gives nothing the outlines are drawn in
 //! close beside the walls ([`WallColumn::drawn_in`]) once more. Where the run goes round an arm,
-//! the wall the picked edge runs into cuts the blend off alone ([`WallColumn::cut_off`]). The
-//! edges found must run no further beside leaning planes either ([`may_run_on`]). A round that
-//! comes past other planes on the face, as the plate a step stands on, stops on them too ([`plan`]).
+//! the wall the picked edge runs into cuts the blend off alone ([`WallColumn::cut_off`]), and what
+//! is given back behind it is not drawn in ([`WallColumn::behind`]). The edges found must run no
+//! further beside leaning planes either ([`may_run_on`]). A round that comes past other planes on
+//! the face, as the plate a step stands on, stops on them too ([`plan`]).
 //!
 //! Both kinds are columns of feet that close no loop ([`WallColumn::open`]), and two things
 //! hold for both. A blend refused as having no room on its face is built here only beside a wall
@@ -1363,10 +1364,13 @@ fn build(
         let profile: Vec<Curve> = column.pieces.iter().map(curve).collect();
         // (T-7242) an open run of planar walls at any slope, each carried on along its own
         // slope: the box's slab below the face, cut to every wall's half-space on its material
-        // side, so the column has the outline of the box cut above
+        // side, so the column has the outline of the box cut above, or a wider one
         let mut above = if column.half_spaces.is_empty() {
             swept(&profile, column.up, column.above)?
         } else {
+            // (SolidCraft #46298) a box drawn in close beside the walls holds less than the blend
+            // takes behind them
+            let [c0, c1, c2, c3] = column.behind.unwrap_or(column.box_corners);
             let down: Vec<Curve> = [(c0, c1), (c1, c2), (c2, c3), (c3, c0)]
                 .into_iter()
                 .map(|(a, b)| Curve::Line {

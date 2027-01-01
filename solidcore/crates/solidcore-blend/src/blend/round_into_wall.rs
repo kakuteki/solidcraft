@@ -222,15 +222,20 @@ pub struct WallColumn {
     /// Not the fork's (T-7242): an open run of feet of walls that are planes, at any slope
     /// (an overhang leaning over the face, a wall whose feet close no loop). Each wall is
     /// carried on through the face along its own slope, as the half-space on its material side
-    /// of its plane. The column is the slab below the face within [`Self::box_corners`], cut to
-    /// all the run's half-spaces together (the walls of one solid). A round wall whose axis lies
-    /// along the face is carried on as its whole cylinder. Empty for a loop and for a cylinder
-    /// square to the face carried on ([`Self::open_ends`]).
+    /// of its plane. The column is the slab below the face within [`Self::box_corners`], or within
+    /// [`Self::behind`], cut to all the run's half-spaces together (the walls of one solid). A
+    /// round wall whose axis lies along the face is carried on as its whole cylinder. Empty for a
+    /// loop and for a cylinder square to the face carried on ([`Self::open_ends`]).
     pub half_spaces: Vec<HalfSpace>,
     /// Not the fork's (SolidCraft #46298): the places in [`Self::half_spaces`] of the walls that
     /// alone cut the blend off, those that picked edges end on ([`cut_off_by`]). Empty where every
     /// wall does.
     pub alone: Vec<usize>,
+    /// Not the fork's (SolidCraft #46298): the column's outline where [`Self::alone`] names walls
+    /// square to the face: the first outline, also where the box is drawn in close beside the walls
+    /// ([`Self::drawn_in`]). Without the walls the blend runs on behind them, further than that box
+    /// holds. `None` for any other column: its outline is [`Self::box_corners`].
+    pub behind: Option<[Point3; 4]>,
     /// The faces of the round walls among [`Self::half_spaces`].
     pub round_walls: Vec<FaceId>,
     /// How [`Self::half_spaces`] make the walls' material: `true` where it is their common
@@ -337,7 +342,8 @@ impl WallColumn {
 
     /// Whether the body's material is given back at the point `p` of the face: it lies within the
     /// outline grown by `by` and, for an open run ([`Self::half_spaces`]), on the material side of
-    /// the walls that cut the blend off.
+    /// the walls that cut the blend off. Not asked further out than [`Self::box_corners`], though
+    /// [`Self::behind`] can be wider.
     fn stands_at(&self, p: Point3, by: f64) -> bool {
         let mut walls = self.cut_off();
         let on_their_side = if self.convex {
@@ -1968,6 +1974,7 @@ fn half_space_column(
     } else {
         Vec::new()
     };
+    let behind = (square && !alone.is_empty()).then_some(box_corners);
     Ok(Some(WallColumn {
         face: f,
         pieces: Vec::new(),
@@ -1982,6 +1989,7 @@ fn half_space_column(
         open_ends: None,
         half_spaces,
         alone,
+        behind,
         round_walls,
         convex,
         bore: None,
@@ -2101,6 +2109,7 @@ fn bore_columns(
             open_ends: None,
             half_spaces: Vec::new(),
             alone: Vec::new(),
+            behind: None,
             round_walls: Vec::new(),
             convex: true,
             bore: Some(wide),
@@ -2704,6 +2713,7 @@ pub fn plan(
                     open_ends: None,
                     half_spaces: Vec::new(),
                     alone: Vec::new(),
+                    behind: None,
                     round_walls: Vec::new(),
                     convex: true,
                     bore: None,
@@ -2740,6 +2750,7 @@ pub fn plan(
                     open_ends: Some(open_ends),
                     half_spaces: Vec::new(),
                     alone: Vec::new(),
+                    behind: None,
                     round_walls: Vec::new(),
                     convex: true,
                     bore: None,
