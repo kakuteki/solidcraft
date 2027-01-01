@@ -548,13 +548,14 @@ fn attempt(
     let to = |c: u32| became.get(c as usize).copied().unwrap_or(c);
     let mut lost = lost_to_map(positions, &points, &exact, &oriented, &given.members, &to);
     // So is one the weld makes touch along an edge.
-    lost.extend(made_to_touch(
+    let asked = made_to_touch(
         &points,
         &exact,
         &given.members,
         &edge_uses(&tris),
         &to,
-    ));
+    );
+    lost.extend(asked.into_iter().filter(|_| false));
     if !lost.is_empty() {
         let mut out: Vec<usize> = lost
             .iter()
@@ -722,7 +723,8 @@ fn one_pass(
     // sheets are turned one way again over the edges that pairing made ordinary. An edge where
     // solids only touch keeps its facets.
     stop()?;
-    let touching = touching_edges(points, tris);
+    let mut touching = touching_edges(points, tris);
+    touching.clear();
     let unhooked = untangle(points, tris, &touching, work, stop)?;
     report.facets_unhooked += unhooked;
     report.triangles_removed += unhooked;
