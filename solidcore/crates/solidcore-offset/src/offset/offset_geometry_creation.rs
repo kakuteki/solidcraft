@@ -8433,6 +8433,15 @@ impl OffsetGeometryCreation {
                             analytic_handles: [None, None],
                         },
                     )?;
+                    let sols2 = self.crossings_on_the_open_edge(
+                        k,
+                        brep,
+                        &*executive,
+                        (tan_eu, base_vertex),
+                        &ivl,
+                        curve_3d,
+                        sols2,
+                    )?;
 
                     // save solutions as possible trim Points
                     solutions.append(&sols2);
@@ -10934,6 +10943,88 @@ impl OffsetGeometryCreation {
             }
         }
         Ok(())
+    }
+
+    /// Not upstream (solidcraft#46154): `crossings`, those of the new edge on `curve_3d` with the
+    /// UV curve of `neighbour` carried on past both its ends, less those on the carried-on parts
+    /// that are no crossing with `neighbour` where one is on `neighbour` itself.
+    ///
+    /// An open face of a shell stays where it is, and its edges with it: a new edge on it ends
+    /// where it meets them. The carried-on UV curve is ten of its lengths long at either end. That
+    /// of a split across a dome goes round the ball several times, each time a little beside the
+    /// split, and the new edge ended at the crossing nearest its old corner, which was one of those
+    /// as often as not: 0.08 mm beside the split on a ball of radius 4.
+    ///
+    /// Past the far end from `corner`, the vertex the two edges share, the open face's outline
+    /// has met the new edge already. Before `corner` a crossing stays where `neighbour`'s curve in
+    /// space goes through it, and where that curve ends at `corner` too, so that nothing tells.
+    /// `own_uv` is the interval of the neighbour's own UV curve, which the crossings' second
+    /// parameters are on.
+    ///
+    /// # Errors
+    ///
+    /// Those of the topology queries, the evaluations and the drops.
+    fn crossings_on_the_open_edge<O: ClassObject + SolutionObject>(
+        &self,
+        k: &Kernel,
+        brep: &impl OffsetBrep<O>,
+        executive: &impl OffsetExecutive<O>,
+        (neighbour, corner): (O, O),
+        own_uv: &Extent1d,
+        curve_3d: O,
+        mut crossings: SolutionArray<O>,
+    ) -> Result<SolutionArray<O>> {
+        let open = brep
+            .edgeuse_face(neighbour)?
+            .is_some_and(|face| executive.shell_faces().contains(&face));
+        if !open || executive.is_local_operation() {
+            return Ok(crossings);
+        }
+        let (mut meets, mut past) = (false, Vec::new());
+        for (ix, crossing) in crossings.as_slice().iter().enumerate() {
+            if crossing.solution_type == SolutionType::RangeOfValues {
+                return Ok(crossings);
+            }
+            let at = crossing.start.param(1)?;
+            if own_uv.contains_value(at, EFF_ZERO_PARAM) {
+                meets = true;
+            } else {
+                past.push((ix, at < own_uv.min(), crossing.start.param(0)?));
+            }
+        }
+        let Some(edge) = brep.edgeuse_edge(neighbour)?.filter(|_| meets) else {
+            return Ok(crossings);
+        };
+        let Some(own_h) = brep.edge_curve(edge)? else {
+            return Ok(crossings);
+        };
+        let (curve, own) = (curve_of(brep, curve_3d)?, curve_of(brep, own_h)?);
+        let (over, whole) = (brep.edge_interval(edge)?, own.natural_interval());
+        let tol = max2(brep.brep_tolerance(edge)?, 10.0 * self.this_approx_tol_3d);
+        let shared = brep.vertex_point(corner)?;
+        let at_start = distance(own.evaluate_point(k, over.min())?, shared)
+            <= distance(own.evaluate_point(k, over.max())?, shared);
+        let ends_there = !own.is_closed(k, &whole, tol)?
+            && if at_start {
+                are_same(whole.min(), over.min())
+            } else {
+                are_same(whole.max(), over.max())
+            };
+        for (ix, before_start, t) in past.into_iter().rev() {
+            if before_start == at_start {
+                if ends_there {
+                    continue;
+                }
+                let point = curve.evaluate_point(k, t)?;
+                let foot =
+                    own.drop_point(k, &whole, point, None, tol, None, SolverOperation::Minimize);
+                if ignore_soft(foot)?.is_some_and(|foot| foot.success && foot.distance <= tol) {
+                    continue;
+                }
+            }
+            crossings.remove_at(ix, 1);
+        }
+        Ok(crossings)
     }
 
     /// Both ends of the offset of every edge at `vertex`, but `edge`, that is mated already.
