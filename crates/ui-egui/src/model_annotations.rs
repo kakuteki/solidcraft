@@ -283,7 +283,7 @@ fn worked(app: &SolveApp) -> Arc<Worked> {
             add(datum.id, Kind::Datum, identifier.layout(Style { text_height_mm: drawing_scene::gdt::TEXT_HEIGHT_MM }), datum.at, &datum.controls);
         }
         for f in &plane.frames {
-            add(f.id, Kind::Frame, drawing_scene::gdt::frame_items(&f.frame(standard), &doc.units), f.at, &f.controls);
+            add(f.id, Kind::Frame, drawing_scene::gdt::frame_items(&f.frame(standard)), f.at, &f.controls);
         }
         planes.push(PlaneView { id: plane.id, plane: frame, lost: plane_lost, now });
     }
@@ -768,8 +768,7 @@ pub(crate) fn browser_rows(
     let worked = worked(app);
     let lost = |id: u64| worked.all.iter().any(|p| p.id == id && p.lost);
     let plane_lost = |id: u64| worked.planes.iter().any(|p| p.id == id && p.lost);
-    let units = app.session.doc.units.clone();
-    let standard = app.session.doc.annotations.standard_in_use(component, &units);
+    let standard = app.session.doc.annotations.standard_in_use(component, &app.session.doc.units);
     for plane in planes {
         let plane_key = format!("annotation_plane:{}", plane.id);
         let plane_open = is_open(app, &plane_key, true);
@@ -815,7 +814,7 @@ pub(crate) fn browser_rows(
             .datums
             .iter()
             .map(|d| (d.id, "drawing_datum", format!("[{}]", d.letters), DATUMS))
-            .chain(plane.frames.iter().map(|f| (f.id, "drawing_gdt", frame_label(f, standard, &units), FRAMES)));
+            .chain(plane.frames.iter().map(|f| (f.id, "drawing_gdt", frame_label(f, standard), FRAMES)));
         for (id, icon, label, kind) in children {
             // A kind the type filter hides reads faded, as a hidden plane's do.
             let kind_hidden = app.session.folder_hidden(&kind_key(component, kind));
@@ -1042,11 +1041,10 @@ fn note_label(text: &str) -> String {
     label
 }
 
-/// A frame's row in a design in `units`: its characteristic's name, then its tolerance and datums as
-/// the frame reads them, with the circled modifiers written out, since the Browser's text has no such
-/// glyphs.
-fn frame_label(f: &solidcraft_engine::doc::annotations::ModelFrame, standard: gdt::Standard, units: &str) -> String {
-    let cells = drawing_scene::gdt::frame_cells(&f.frame(standard), units).unwrap_or_default();
+/// A frame's row: its characteristic's name, then its tolerance and datums as the frame reads
+/// them, with the circled modifiers written out, since the Browser's text has no such glyphs.
+fn frame_label(f: &solidcraft_engine::doc::annotations::ModelFrame, standard: gdt::Standard) -> String {
+    let cells = f.frame(standard).compartments().unwrap_or_default();
     let rest = cells.get(1..).unwrap_or_default().join(" | ").replace('Ⓜ', " (M)").replace('Ⓛ', " (L)").replace('Ⓟ', " (P)");
     format!("{} {rest}", crate::drawing_workspace::gdt::name(f.characteristic))
 }

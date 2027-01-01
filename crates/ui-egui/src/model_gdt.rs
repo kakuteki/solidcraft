@@ -199,7 +199,6 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(DialogKind, Vec<SelInput>)> {
         _ => return None,
     };
     let mut tool = Tool::new(kind);
-    tool.fields = Draft::in_units(kind, &app.session.doc.units);
     tool.on = mode_plane(app);
     tool.component = component(app, &tool, &[]);
     if kind == Kind::Datum {
@@ -420,7 +419,6 @@ pub(crate) fn edit(app: &mut SolveApp, id: u64) {
     let mut tool;
     if let Some(f) = plane.frames.iter().find(|f| f.id == id) {
         tool = Tool::new(Kind::Frame);
-        tool.fields = Draft::in_units(Kind::Frame, &app.session.doc.units);
         tool.fields.set_frame(f.characteristic, &f.zone, &f.datums);
         tool.at = Some(f.at);
     } else if let Some(d) = plane.datums.iter().find(|d| d.id == id) {
@@ -695,7 +693,6 @@ pub fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Tool, inputs: 
         .as_ref()
         .map_or(0, |old| app.session.doc.annotations.frames_of(component).filter(|f| f.datums.iter().any(|d| &d.identifier == old)).count());
     let given = Given { standard, letters: &letters, own, naming, on_model: true, old_zones: false };
-    k.fields.set_units(&app.session.doc.units);
     k.fields.refused = None;
     if let Some(chosen) = host.gdt_fields(&mut k.fields, &given)
         && let Err(error) = app.run("annotation.standard", json!({"component": component, "standard": chosen}))
@@ -1017,9 +1014,7 @@ fn own_box(app: &SolveApp, k: &Tool, inputs: &[SelInput], proj: &Proj, at: Vec3)
     let standard = standard(app, component(app, k, inputs));
     let style = Style { text_height_mm: drawing_scene::gdt::TEXT_HEIGHT_MM };
     let (layout, kind) = match k.fields.kind {
-        Kind::Frame => {
-            (drawing_scene::gdt::frame_items(&k.fields.frame(standard).ok()?, &app.session.doc.units).ok()?, model_annotations::Kind::Frame)
-        }
+        Kind::Frame => (drawing_scene::gdt::frame_items(&k.fields.frame(standard).ok()?).ok()?, model_annotations::Kind::Frame),
         Kind::Datum => (rules::DatumIdentifier { standard, letters: k.fields.letters.clone() }.layout(style).ok()?, model_annotations::Kind::Datum),
     };
     let scale = model_annotations::view_pixels_per_mm(app, proj);
