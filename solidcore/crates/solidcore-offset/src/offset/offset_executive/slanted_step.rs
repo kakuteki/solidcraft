@@ -232,6 +232,7 @@ fn section_between(
     let within = 0.25 * EDGE_OF_GAP_TOL * tol;
     let (curves, status) =
         crate::intersect::api_intersectors::intersect_surfaces_within(kernel, a, b, Some(within));
+    eprintln!("       {} curves, {status:?}", curves.len());
     match status {
         Err(e) if e.is_cancelled() => return Err(e),
         Err(_) => return Ok(None),
@@ -251,6 +252,14 @@ fn section_between(
         ) else {
             continue;
         };
+        let (s, e) = (
+            section.evaluate_point(ivl.min())?,
+            section.evaluate_point(ivl.max())?,
+        );
+        eprintln!(
+            "         curve ({:.6} {:.6} {:.6}) to ({:.6} {:.6} {:.6}), {d0:.7} and {d1:.7} from the ends",
+            s.x, s.y, s.z, e.x, e.y, e.z
+        );
         if d0 > tol || d1 > tol || (t1 - t0).abs() <= EFF_ZERO * (1.0 + ivl.max_dimension()) {
             continue;
         }
@@ -266,9 +275,12 @@ fn section_between(
             piece.set_control_point(ControlPointForm::NonRational, 0, from, 1.0)?;
             piece.set_control_point(ControlPointForm::NonRational, last, to, 1.0)?;
         }
-        if !chord_on_surface(kernel, a, &on_a, &piece, tol, false)?
-            || !chord_on_surface(kernel, b, &on_b, &piece, tol, false)?
-        {
+        let proved = (
+            chord_on_surface(kernel, a, &on_a, &piece, tol, false)?,
+            chord_on_surface(kernel, b, &on_b, &piece, tol, false)?,
+        );
+        eprintln!("         proved on the step and on the other face: {proved:?}");
+        if proved != (true, true) {
             continue;
         }
         if found.is_some() {
@@ -366,12 +378,20 @@ impl OffsetExecutive {
             return Ok(());
         };
         let Some(read) = Step::read(kernel, &surface, &curve, &over, wall, tol)? else {
+            eprintln!("     step {step:?} along {along:?}: not read");
             return Ok(());
         };
+        for end in &read.ends {
+            eprintln!(
+                "     step {step:?} along {along:?}: foot ({:.6} {:.6} {:.6}) over {:.6}, rim ({:.6} {:.6} {:.6}) at {:.6}, slanted {}",
+                end.foot.x, end.foot.y, end.foot.z, end.foot_at, end.rim.x, end.rim.y, end.rim.z, end.rim_at, end.slanted
+            );
+        }
         if !read.ends.iter().any(|end| end.slanted) {
             return Ok(());
         }
         let Some(ruled) = read.ruled_again(kernel, &curve)?.map(Surface::from) else {
+            eprintln!("       its rim is the longer");
             return Ok(());
         };
         let domain = ruled.natural_uv_domain_with_nurb(kernel)?;
@@ -379,6 +399,7 @@ impl OffsetExecutive {
         for end in read.ends.iter().filter(|end| end.slanted) {
             let straight = BSplineCurve::create_line_segment(3, end.foot, end.rim)?;
             let off = farthest_quarter(kernel, &ruled, &domain, &straight, tol)?;
+            eprintln!("       the straight end is {off:?} off the surface, tolerance {tol}");
             leaves |= off.is_none_or(|off| off > tol);
         }
         if !leaves {
@@ -399,7 +420,10 @@ impl OffsetExecutive {
         ) {
             Ok(carried) => carried.surface,
             Err(e) if e.is_cancelled() => return Err(e),
-            Err(_) => ruled.clone(),
+            Err(e) => {
+                eprintln!("       not carried past its foot: {e}");
+                ruled.clone()
+            }
         };
         let [a, b] = &read.ends;
         let mut cuts = Vec::new();
@@ -424,6 +448,7 @@ impl OffsetExecutive {
                 notifications,
             )?
             else {
+                eprintln!("       no end found");
                 return Ok(());
             };
             cuts.push((ends, cut));
@@ -458,11 +483,16 @@ impl OffsetExecutive {
             }
             made.push(slots);
         }
+        eprintln!("       {} ends, {placed} placed", cuts.len());
         if placed != cuts.len() {
             return Ok(());
         }
         let new =
-            self.replace_offset_face_on(kernel, step, Some((ruled, domain)), made, notifications)?;
+            self.replace_offset_face_on(kernel, step, Some((ruled, domain)), made, notifications);
+        if let Err(e) = &new {
+            eprintln!("       the face could not be made: {e}");
+        }
+        let new = new?;
         self.replace_closing_face(step, new);
         self.slanted_ends
             .extend(cuts.into_iter().map(|(_, cut)| cut));

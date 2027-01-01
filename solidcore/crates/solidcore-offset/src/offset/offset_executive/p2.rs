@@ -5487,12 +5487,13 @@ impl OffsetExecutive {
         marked: &BTreeSet<EdgeuseId>,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
+        let before = self.probe_vertices()?;
         let mut stores = NotificationStores {
             records: &mut *notifications.records,
             attributes: &mut *notifications.attributes,
             key_of: notifications.original_key_of,
         };
-        self.build_offset_of_edgeuses_with_marked(
+        let made = self.build_offset_of_edgeuses_with_marked(
             kernel,
             original,
             edgeuse,
@@ -5502,7 +5503,59 @@ impl OffsetExecutive {
             &mut stores,
             notifications.result_key_of,
             notifications.result_curve_ref,
-        )
+        );
+        let edge = input_edgeuse_edge(original, edgeuse, OP_EXTENDED)?;
+        let mut what = format!(
+            "edge {edge:?} between {:?}",
+            crate::topology::edge::faces(original, edge, None)?
+        );
+        if let Some(c) = crate::topology::edge::curve(original, edge)? {
+            let ivl = crate::topology::edge::interval(original, edge)?;
+            for s in [0.0, 0.5, 1.0] {
+                let p = c.evaluate_point(kernel, ivl.evaluate(s))?;
+                what += &format!(" ({:.4} {:.4} {:.4})", p.x, p.y, p.z);
+            }
+        }
+        eprintln!(
+            "     mated {what}{}",
+            made.as_ref()
+                .err()
+                .map_or(String::new(), |e| format!(": {e}"))
+        );
+        if self.offset_brep().is_some() {
+            for (v, p) in self.probe_vertices()? {
+                let Some(old) = before.get(&v) else {
+                    eprintln!("       new {v:?} at ({:.6} {:.6} {:.6})", p.x, p.y, p.z);
+                    continue;
+                };
+                if old.distance(p) > 1e-7 {
+                    eprintln!(
+                        "       {v:?} from ({:.6} {:.6} {:.6}) to ({:.6} {:.6} {:.6}), {:.6}",
+                        old.x,
+                        old.y,
+                        old.z,
+                        p.x,
+                        p.y,
+                        p.z,
+                        old.distance(p)
+                    );
+                }
+            }
+        }
+        made
+    }
+
+    fn probe_vertices(
+        &self,
+    ) -> Result<std::collections::BTreeMap<crate::topology::VertexId, crate::math::Point3>> {
+        let mut out = std::collections::BTreeMap::new();
+        let Some(b) = self.offset_brep() else {
+            return Ok(out);
+        };
+        for v in bp1::vertices(b, None)? {
+            out.insert(v, b.vertex(v)?.point);
+        }
+        Ok(out)
     }
 
     fn extend_result_faces_prefix(
@@ -6850,6 +6903,9 @@ fn taking_rims_whole(
     kernel.whole_rims.take(true);
     let first = make(kernel);
     let met = kernel.whole_rims.take(false);
+    if met && first.is_err() {
+        eprintln!("  refused with the rims whole: made as before");
+    }
     match first {
         Err(e) if met && !e.is_cancelled() => make(kernel),
         made => made,
@@ -6895,7 +6951,17 @@ fn shell_trying_clearances(
     use crate::offset::shell_seams::Clearance;
     let _ = kernel.open_insets.take();
     let (mut source, mut cleared) = cleared_source(kernel, original, faces, Clearance::Holes)?;
+    eprintln!("   try: splits {splits:?}, holes turned clear");
     let first = shell_of_cleared(kernel, &mut source, &mut cleared, options, faces, splits);
+    if let Ok(made) = &first {
+        probe_made(kernel, &made.shell)?;
+    }
+    eprintln!(
+        "   -> {}",
+        first
+            .as_ref()
+            .map_or_else(|e| format!("refused: {e}"), |_| "made".into())
+    );
     let left_open = kernel.open_insets.take();
     let refused = match first {
         // (#24729) An offset face whose trims cannot be implanted refuses the shape this
@@ -6922,6 +6988,44 @@ fn shell_trying_clearances(
         Ok(Err(Some(retry))) => Err(refused.with_retry("with the seams turned clear", retry)),
         _ => Err(refused),
     }
+}
+
+/// The faults the full check finds in `made`, and its vertices and edges.
+fn probe_made(kernel: &mut Kernel, made: &Brep) -> Result<()> {
+    let mut copy = made.clone_standing_for_self()?;
+    let found = match standing(kernel, &mut copy) {
+        Ok(found) => found,
+        Err(e) => {
+            eprintln!("   the check could not run: {e}");
+            return Ok(());
+        }
+    };
+    let faults: Vec<_> = found.check.failures().collect();
+    eprintln!("   {} faults", faults.len());
+    for r in faults.iter().take(8) {
+        eprintln!(
+            "     {} #{} {}: {}",
+            r.reporting_type,
+            r.test_index,
+            r.name,
+            r.format_log_message()
+        );
+    }
+    if !faults.is_empty() {
+        for e in bp1::edges(made, None)? {
+            let ends = crate::topology::edge::start_end_vertices(made, e)?;
+            let mut what = format!(
+                "     {e:?} tolerance {:.7}",
+                crate::topology::edge::tolerance(made, e)?
+            );
+            for v in [ends.0, ends.1].into_iter().flatten() {
+                let v = made.vertex(v)?;
+                what += &format!(" ({:.6} {:.6} {:.6})", v.point.x, v.point.y, v.point.z);
+            }
+            eprintln!("{what}");
+        }
+    }
+    Ok(())
 }
 
 /// Whether the full check finds faults in the shell `made` that `original` does not have. A check
@@ -7000,7 +7104,19 @@ fn shell_with_rim_clearance(
         if tried == 0 {
             continue;
         }
-        match shell_of_cleared(kernel, &mut source, &mut cleared, options, faces, splits) {
+        eprintln!("   try again: {clearance:?}, turned {tried}");
+        let again = shell_of_cleared(kernel, &mut source, &mut cleared, options, faces, splits);
+        if let Ok(made) = &again {
+            eprintln!("   a pole on its rim: {}", cleared.pole_on_rim);
+            probe_made(kernel, &made.shell)?;
+        }
+        eprintln!(
+            "   -> {}",
+            again
+                .as_ref()
+                .map_or_else(|e| format!("refused: {e}"), |_| "made".into())
+        );
+        match again {
             // A ball whose rim another face breaks (at a block's corner) can close about its new
             // axis with a vertex off its faces: the first refusal says more than that body's.
             Ok(made) if fresh => {
