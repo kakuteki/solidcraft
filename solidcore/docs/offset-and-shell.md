@@ -1781,11 +1781,6 @@ outline is closed along the same curve. A step whose straight end lies on the su
 within the gaps' tolerance, stays as it was: a plane's always does
 (`a_dome_split_beside_its_axis_keeps_its_rim`).
 
-A new edge that meets an edge of the open face is trimmed where their UV curves on that face cross.
-The open face's edge stays where it is, so where that crossing is within the edge but not on its own
-3D curve, the new edge is trimmed where the two curves cross in space
-(`crossings_on_the_open_edge`, `offset_geometry_creation.rs`).
-
 `shell_brep_simple` (`offset_executive/p2.rs`), the entry every caller's shell goes through, first
 turns the seam of each cone or cylinder face whose loops are a band and holes about its axis to
 the middle of the widest angle the holes leave free (`offset/shell_seams.rs`): the offset keeps

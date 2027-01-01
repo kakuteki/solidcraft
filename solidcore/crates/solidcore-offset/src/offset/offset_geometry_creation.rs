@@ -8433,15 +8433,6 @@ impl OffsetGeometryCreation {
                             analytic_handles: [None, None],
                         },
                     )?;
-                    let sols2 = self.crossings_on_the_open_edge(
-                        k,
-                        brep,
-                        &*executive,
-                        tan_eu,
-                        &ivl,
-                        curve_3d,
-                        sols2,
-                    )?;
 
                     // save solutions as possible trim Points
                     solutions.append(&sols2);
@@ -10943,96 +10934,6 @@ impl OffsetGeometryCreation {
             }
         }
         Ok(())
-    }
-
-    /// Not upstream (solidcraft#46154): `crossings`, those of `curve_3d` and `neighbour` between
-    /// their UV curves on one face, with the ones that are not on `neighbour`'s edge in space
-    /// replaced by those that are. An open face of a shell stays where it is, and its edges with
-    /// it, so a new edge that meets one within its length ends on that edge's own curve. The
-    /// crossing of the UV curves can lie off it: in a dome of radius 4 split 0.5 from its axis, by
-    /// 0.03 to 0.1 at a wall of 0.5, and its rim was then left flat.
-    ///
-    /// `own_uv` is the interval of the neighbour's own UV curve, which the crossings' second
-    /// parameters are on: past it the curve is an extension, whose crossings are no claim about
-    /// the edge. Where one crossing within it is on the edge, the others within it go; where none
-    /// is, the crossings in space take their place. Where there are none of those, or no crossing
-    /// was off the edge, all stay as they are, as they do beside every other face.
-    ///
-    /// # Errors
-    ///
-    /// Those of the topology queries, the evaluations, the drops and the intersection.
-    fn crossings_on_the_open_edge<O: ClassObject + SolutionObject>(
-        &self,
-        k: &Kernel,
-        brep: &impl OffsetBrep<O>,
-        executive: &impl OffsetExecutive<O>,
-        neighbour: O,
-        own_uv: &Extent1d,
-        curve_3d: O,
-        mut crossings: SolutionArray<O>,
-    ) -> Result<SolutionArray<O>> {
-        let open = brep
-            .edgeuse_face(neighbour)?
-            .is_some_and(|face| executive.shell_faces().contains(&face));
-        let ranges = (crossings.as_slice().iter())
-            .any(|crossing| crossing.solution_type == SolutionType::RangeOfValues);
-        if !open || ranges || executive.is_local_operation() {
-            return Ok(crossings);
-        }
-        let Some(edge) = brep.edgeuse_edge(neighbour)? else {
-            return Ok(crossings);
-        };
-        let Some(own_h) = brep.edge_curve(edge)? else {
-            return Ok(crossings);
-        };
-        let over = brep.edge_interval(edge)?;
-        let (curve, own) = (curve_of(brep, curve_3d)?, curve_of(brep, own_h)?);
-        let tol = max2(brep.edge_tolerance(edge)?, 10.0 * self.this_approx_tol_3d);
-        let mut on_edge = false;
-        let mut off_edge = Vec::new();
-        for (ix, crossing) in crossings.as_slice().iter().enumerate() {
-            if !own_uv.contains_value(crossing.start.param(1)?, EFF_ZERO_PARAM) {
-                continue;
-            }
-            let at = curve.evaluate_point(k, crossing.start.param(0)?)?;
-            let foot = own.drop_point(k, &over, at, None, tol, None, SolverOperation::Minimize);
-            let Some(foot) = ignore_soft(foot)? else {
-                continue;
-            };
-            if foot.success && foot.distance <= tol {
-                on_edge = true;
-            } else {
-                off_edge.push(ix);
-            }
-        }
-        if off_edge.is_empty() {
-            return Ok(crossings);
-        }
-        let mut in_space = SolutionArray::new();
-        if !on_edge {
-            let options = CurveIntersectOptions {
-                skip_global_coincidence_check: false,
-                handles: [Some(curve_3d), Some(own_h)],
-                analytic_handles: [None, None],
-            };
-            let ivl = curve.natural_interval();
-            let met: Option<SolutionArray<O>> =
-                ignore_soft(curve.global_curve_intersect(k, &ivl, own, &over, tol, &options))?;
-            let met = met.unwrap_or_default();
-            for crossing in met.as_slice() {
-                if crossing.solution_type == SolutionType::SingleValue {
-                    in_space.add(crossing);
-                }
-            }
-            if in_space.is_empty() {
-                return Ok(crossings);
-            }
-        }
-        for ix in off_edge.into_iter().rev() {
-            crossings.remove_at(ix, 1);
-        }
-        crossings.append(&in_space);
-        Ok(crossings)
     }
 
     /// Both ends of the offset of every edge at `vertex`, but `edge`, that is mated already.
