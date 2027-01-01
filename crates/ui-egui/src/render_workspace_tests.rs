@@ -8495,6 +8495,178 @@ fn render_assign_gestures_geometry_and_theme_evidence() {
     solidcraft_theme::set_dark(previous);
 }
 
+/// The light editor on one light of `kind` beside a 20 x 10 x 5 mm box, with `set` applied to the light.
+fn light_to_type_into(units: &str, kind: &str, set: serde_json::Value) -> Harness {
+    let mut h = Harness::new();
+    h.call("ui.resize", json!({"width":1440,"height":3000}));
+    h.app.run("solid.box", json!({"length":20,"width":10,"height":5,"body_name":"Board"})).unwrap();
+    h.app.run("document.units", json!({"units":units})).unwrap();
+    let job = json!({"method":"cpu_raytrace","options":{"lights":[],"punctual_lights":[],"area_lights":[]}});
+    h.app.run("render.settings.set", json!({"name":"Studio","set":{"job":job}})).unwrap();
+    enter(&mut h.app, true).unwrap();
+    setups::load(&mut h.app);
+    h.app.pending_fit = None;
+    light::edit(&mut h.app, "render.lights.add", None, Some(json!({"kind":kind}))).unwrap();
+    if !set.is_null() {
+        light::edit(&mut h.app, "render.lights.set", Some(&format!("{kind}:0")), Some(set)).unwrap();
+    }
+    h.frames(3);
+    h
+}
+
+/// What a field of the light editor paints: the text being typed, or its number and unit.
+fn light_field_text(h: &Harness, field: egui::Rect) -> String {
+    fn collect(shape: &egui::Shape, field: egui::Rect, out: &mut Vec<(f32, String)>) {
+        match shape {
+            egui::Shape::Text(text) if field.contains(text.galley.rect.translate(text.pos.to_vec2()).center()) => {
+                out.push((text.pos.x, text.galley.text().to_owned()));
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, field, out)),
+            _ => {}
+        }
+    }
+    let mut texts = Vec::new();
+    h.shapes.iter().for_each(|shape| collect(&shape.shape, field, &mut texts));
+    texts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    texts.into_iter().map(|(_, text)| text).collect()
+}
+
+fn light_field(h: &Harness, key: &str) -> egui::Rect {
+    let field = crate::scenario::rect_of(&format!("render:light:{key}")).unwrap_or_else(|| panic!("{key} is not drawn"));
+    assert!(h.ctx.content_rect().contains_rect(field), "{key} is in the window");
+    field
+}
+
+/// Types each of `texts` over the number of the field `key`, a key at a time as a hand does, and
+/// leaves it with Enter. Every text has to end as its number, by `value`. The failure lists the text
+/// in the field and the value after each key.
+fn type_over_light(h: &mut Harness, key: &str, texts: &[&str], tolerance: f64, value: &dyn Fn(&Harness) -> f64) {
+    let mut wrong = Vec::new();
+    for text in texts {
+        // At the right end, where a slider has its number.
+        let field = light_field(h, key);
+        h.step(&json!({"click":[field.right() - 8.0, field.center().y]})).unwrap();
+        let mut keys = Vec::new();
+        for typed in text.chars() {
+            h.step(&json!({"text":typed.to_string()})).unwrap();
+            h.frames(2);
+            keys.push(format!("    {typed:?}: the field reads {:?}, the value is {:?}", light_field_text(h, light_field(h, key)), value(h)));
+        }
+        h.step(&json!({"key":"Enter"})).unwrap();
+        h.frames(3);
+        let set = value(h);
+        if (set - text.parse::<f64>().unwrap()).abs() > tolerance {
+            wrong.push(format!("  {text} typed, {set:?} set, shown as {:?}\n{}", light_field_text(h, light_field(h, key)), keys.join("\n")));
+        }
+    }
+    assert!(wrong.is_empty(), "{key}:\n{}", wrong.join("\n"));
+}
+
+const TYPED: &[&str] = &["1.5", "3.7", "7.2", "12.5"];
+
+fn only_light(h: &Harness) -> solidcraft_engine::schema::render_lights::Light {
+    light::rows(&h.app).unwrap().remove(0)
+}
+
+/// The width and height of an area light, as the editor works them out from its edges.
+fn light_size(h: &Harness) -> [f64; 2] {
+    let solidcraft_engine::schema::render_lights::Geometry::Area { edge_u_mm, edge_v_mm, .. } = only_light(h).geometry else { panic!("area") };
+    [edge_u_mm, edge_v_mm].map(|[x, y, z]| (x * x + y * y + z * z).sqrt())
+}
+
+/// A light's azimuth and elevation in degrees, and its distance in sizes of the box.
+fn light_place(h: &Harness) -> [f64; 3] {
+    let bounds = solidcraft_engine::view::product_bounds(&h.app.session).unwrap();
+    let centre = bounds.center();
+    let (azimuth, elevation, distance) = solidcraft_engine::render_lights::position(&only_light(h), [centre.x, centre.y, centre.z], 1.0);
+    [azimuth, elevation, distance / bounds.diagonal()]
+}
+
+/// An area light whose edges run along no axis.
+fn turned_area_light(units: &str) -> Harness {
+    light_to_type_into(units, "area", json!({"position_mm":[-1000,-1000,1000],"aim_at":[0,0,0]}))
+}
+
+#[test]
+fn a_width_typed_a_key_at_a_time_into_an_area_light() {
+    type_over_light(&mut turned_area_light("mm"), "width_mm", TYPED, 1e-6, &|h| light_size(h)[0]);
+}
+
+#[test]
+fn a_height_typed_a_key_at_a_time_into_an_area_light() {
+    type_over_light(&mut turned_area_light("mm"), "height_mm", TYPED, 1e-6, &|h| light_size(h)[1]);
+}
+
+#[test]
+fn a_height_typed_a_key_at_a_time_into_a_light_just_added() {
+    let mut h = light_to_type_into("mm", "area", serde_json::Value::Null);
+    type_over_light(&mut h, "height_mm", TYPED, 1e-6, &|h| light_size(h)[1]);
+}
+
+#[test]
+fn a_width_typed_a_key_at_a_time_in_an_inch_design() {
+    let mut h = turned_area_light("in");
+    // The field says "mm" in every design until #46405 gives it the design's unit.
+    let unit = if light_field_text(&h, light_field(&h, "width_mm")).ends_with(" in") { 25.4 } else { 1.0 };
+    type_over_light(&mut h, "width_mm", TYPED, 1e-6, &|h| light_size(h)[0] / unit);
+}
+
+#[test]
+fn a_softness_typed_a_key_at_a_time_into_an_area_light() {
+    type_over_light(&mut turned_area_light("mm"), "softness", &["0.5", "0.25", "0.35"], 1e-6, &|h| (light_size(h)[0] - 0.0002) / 1000.0);
+}
+
+#[test]
+fn a_cone_angle_typed_a_key_at_a_time_into_a_spot_light() {
+    let mut h = light_to_type_into("mm", "spot", json!({"outer_half_angle_radians":1.2}));
+    type_over_light(&mut h, "inner_half_angle_radians", TYPED, 1e-6, &|h| match only_light(h).geometry {
+        solidcraft_engine::schema::render_lights::Geometry::Spot { inner_half_angle_radians, .. } => inner_half_angle_radians.to_degrees(),
+        _ => panic!("spot"),
+    });
+}
+
+#[test]
+fn a_distance_typed_a_key_at_a_time_into_a_light() {
+    let mut h = light_to_type_into("mm", "point", serde_json::Value::Null);
+    type_over_light(&mut h, "distance_size", TYPED, 1e-6, &|h| light_place(h)[2]);
+}
+
+#[test]
+fn an_azimuth_typed_a_key_at_a_time_into_a_light() {
+    let mut h = light_to_type_into("mm", "point", serde_json::Value::Null);
+    type_over_light(&mut h, "azimuth_deg", TYPED, 1e-6, &|h| light_place(h)[0]);
+}
+
+/// The field takes -360 to 360 degrees and the light gives back -180 to 180.
+#[test]
+fn an_azimuth_past_180_typed_a_key_at_a_time_into_a_light() {
+    let mut h = light_to_type_into("mm", "point", serde_json::Value::Null);
+    type_over_light(&mut h, "azimuth_deg", &["270.5"], 1e-6, &|h| light_place(h)[0].rem_euclid(360.0));
+}
+
+#[test]
+fn an_elevation_typed_a_key_at_a_time_into_a_light() {
+    let mut h = light_to_type_into("mm", "point", serde_json::Value::Null);
+    type_over_light(&mut h, "elevation_deg", TYPED, 1e-6, &|h| light_place(h)[1]);
+}
+
+#[test]
+fn a_temperature_typed_a_key_at_a_time_into_a_light() {
+    let mut h = light_to_type_into("mm", "point", serde_json::Value::Null);
+    let kelvin = |h: &Harness| solidcraft_engine::render_lights::colour_temperature(only_light(h).colour);
+    type_over_light(&mut h, "temperature_k", &["5600", "3200"], 1.0, &kelvin);
+}
+
+/// A position is saved as it is typed.
+#[test]
+fn a_position_typed_a_key_at_a_time_into_a_light() {
+    let mut h = light_to_type_into("mm", "point", json!({"position_mm":[100,-200,300]}));
+    type_over_light(&mut h, "position_mm:0", TYPED, 1e-6, &|h| match only_light(h).geometry {
+        solidcraft_engine::schema::render_lights::Geometry::Point { position_mm: [x, ..], .. } => x,
+        _ => panic!("point"),
+    });
+}
+
 #[test]
 fn render_lights_each_kind_contains_design_sections_and_real_parameter_fields_in_order() {
     for (method, kind) in
