@@ -3729,6 +3729,8 @@ pub(super) struct FlangeSource {
     body: String,
     component: u64,
     edges: Vec<FlangeSourceEdge>,
+    /// The flange with the edges it is built on, where a side of it runs on along further lines (see [`on_whole_sides`]).
+    built: Option<Feature>,
 }
 
 /// One edge of a [`FlangeSource`]: the point of it picked, the way it runs, and its start and end.
@@ -3751,6 +3753,15 @@ struct FlangeSourceEnd {
 /// Where edge flange `src` found its edges on `before`, the model as it was before it: on the
 /// sheet's own straight edges, wherever an earlier edit has moved them since they were picked.
 pub(super) fn flange_source(doc: &Document, vals: &BTreeMap<String, Value>, before: &ModelState, src: &Feature) -> Result<FlangeSource> {
+    // A side that runs on along the pieces of a line that was cut is copied as it is bent: whole, or each piece that is
+    // not in line any more on its own.
+    if crate::sheet_side_pieces::runs_on(&src.kind).is_some_and(|sides| !sides.is_empty()) {
+        let mut joined = before.clone();
+        if let Some(whole) = on_whole_sides(doc, &mut joined, src)? {
+            let source = flange_source(doc, vals, &joined, &whole)?;
+            return Ok(FlangeSource { built: Some(whole), ..source });
+        }
+    }
     let FeatureKind::SheetFlange { edges, start_setback, end_setback, start_extension, end_extension, .. } = &src.kind else {
         return Err(DocError::Invalid(format!("{} is not an edge flange", src.name)));
     };
@@ -3773,7 +3784,7 @@ pub(super) fn flange_source(doc: &Document, vals: &BTreeMap<String, Value>, befo
         })
         .collect::<Result<_>>()?;
     let component = before.body(&sheet.body).map_or(src.component, |b| doc.model_body_component(b));
-    Ok(FlangeSource { body: sheet.body.clone(), component, edges: found })
+    Ok(FlangeSource { body: sheet.body.clone(), component, edges: found, built: None })
 }
 
 /// An edge flange's set-backs and extensions, each its start's and its end's.
@@ -3923,6 +3934,7 @@ pub(super) fn replay_sheet_flange(
     warning: &mut Option<String>,
 ) -> Result<()> {
     use solidcraft_kernel::affine;
+    let src = source.built.as_ref().unwrap_or(src);
     let mut copy = src.clone();
     copy.id = f.id;
     // The saved names are the source's edges', not the copies'.
@@ -4508,6 +4520,56 @@ pub(super) fn sheet_eval(
     Ok(())
 }
 
+/// Edge flange or hem `f` with sides that run on along further lines (`runs_on`, #43215), as one that picks each whole
+/// side: the pieces in one line with the edge picked are made part of it in the sheet of `st`, as if the sketch had
+/// one line there. A piece that is not in line any more is an edge of its own after the others, with the side's angle and
+/// height, where it still belongs to the side; one the sheet doesn't have is left out. `None` for any other feature.
+fn on_whole_sides(doc: &Document, st: &mut ModelState, f: &Feature) -> Result<Option<Feature>> {
+    use crate::sheet_side_pieces::{add_edge, line_of, on_line, picks, runs_on};
+    let Some(sides) = runs_on(&f.kind).filter(|sides| sides.iter().any(|more| !more.is_empty())) else { return Ok(None) };
+    let Some(i) = feature_sheet(doc, st, f)? else { return Ok(None) };
+    let Some(mut sheet) = st.surface_sheets.get(i).cloned() else { return Ok(None) };
+    let mut whole = f.clone();
+    let points = picks(&f.kind);
+    whole.edge_names.resize(points.len(), String::new());
+    for (k, (more, at)) in sides.iter().zip(points).enumerate() {
+        let Some(name) = f.edge_names.get(k).filter(|_| !more.is_empty()) else { continue };
+        let Some(line) = line_of(name) else { continue };
+        let mut left: Vec<(&str, String)> = more.iter().filter_map(|piece| Some((piece.as_str(), on_line(name, piece)?))).collect();
+        // The pieces are listed in no order: each pass joins one that meets what is joined so far.
+        while let Some(edge) = named_free_edge(st, &sheet, name, at) {
+            let mut joined = None;
+            for (n, (piece, other)) in left.iter().enumerate() {
+                let Some(found) = named_free_edge(st, &sheet, other, at) else { continue };
+                if sheet.join_in_line((&edge, line), (&found, piece))? {
+                    joined = Some(n);
+                    break;
+                }
+            }
+            match joined {
+                Some(n) => left.remove(n),
+                None => break,
+            };
+        }
+        // The others belong to the side through the edge picked or through one another: each pass takes one.
+        let mut side: Vec<_> = named_free_edge(st, &sheet, name, at).into_iter().collect();
+        while let Some((n, found, point)) = left.iter().enumerate().find_map(|(n, (_, other))| {
+            let found = named_free_edge(st, &sheet, other, at).filter(|found| side.iter().any(|edge| sheet.on_one_side(edge, found)))?;
+            let (mid, on_it) = named_edge_at(st, &sheet, other, at)?;
+            Some((n, found, mid.unwrap_or(on_it)))
+        }) {
+            add_edge(&mut whole.kind, k, point);
+            whole.edge_names.push(left.remove(n).1);
+            side.push(found);
+        }
+    }
+    if let FeatureKind::SheetFlange { runs_on, .. } | FeatureKind::SheetHem { runs_on, .. } = &mut whole.kind {
+        runs_on.clear();
+    }
+    st.surface_sheets.set(i, sheet);
+    Ok(Some(whole))
+}
+
 /// [`sheet_eval`], an edge flange's ends as `copied` gives them for each of its edges, in place of
 /// its own set-backs and extensions.
 fn sheet_eval_ending(
@@ -4519,6 +4581,8 @@ fn sheet_eval_ending(
     warning: &mut Option<String>,
 ) -> Result<()> {
     use crate::sheet;
+    let whole = on_whole_sides(doc, st, f)?;
+    let f = whole.as_ref().unwrap_or(f);
     match &f.kind {
         FeatureKind::SheetBase { sketch, profiles, rule, flip } => {
             let ss = st.sketch(sketch.0).ok_or_else(|| DocError::Unknown(format!("sketch {sketch}")))?.clone();
@@ -4647,6 +4711,7 @@ fn sheet_eval_ending(
             k_factor,
             bend_allowance,
             open_picks,
+            runs_on: _,
         } => {
             let i = feature_sheet(doc, st, f)?.ok_or_else(|| no_flange_edge(doc, st, body, f, edges, open_picks))?;
             if corners.len() > 2000 {
@@ -5143,7 +5208,7 @@ fn sheet_eval_ending(
             // Cut into the solid: the body is built again with the holes (#732).
             if model { rebuild_surface_sheet(st, i) } else { Ok(()) }
         }
-        FeatureKind::SheetHem { edges, length, gap, flip, body } => {
+        FeatureKind::SheetHem { edges, length, gap, flip, body, runs_on: _ } => {
             let i = feature_sheet(doc, st, f)?.ok_or_else(|| no_free_edge(doc, st, body, edges.first().map(|p| p.0), f.component))?;
             let l = val(vals, length, Kind::Length)?;
             let mut front = SheetFront::open(doc, vals, f, st, i, Some("refold the sheet before adding hems"))?;
