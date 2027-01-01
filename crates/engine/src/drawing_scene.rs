@@ -1394,7 +1394,7 @@ pub fn flat_line_at(s: &mut Session, sheet: u64, point_mm: Vec2, band_mm: f64, d
     let Some(frame) = entry.drawn.frame else { return Ok(None) };
     // Past a detail's region the flat goes on, but the view draws none of it. A drawing that is
     // updated on request can have a region changed since, so this is the one the view was drawn with.
-    let window = entry.view.detail.map(|region| crate::drawing_view::detail_window(&region, &frame));
+    let window = resolved.detail.map(|region| crate::drawing_view::detail_window(&region, &frame));
     if window.is_some_and(|window| !window.contains(point_mm - centre)) {
         return Ok(None);
     }
