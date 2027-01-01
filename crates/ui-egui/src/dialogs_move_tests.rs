@@ -897,6 +897,29 @@ fn inch_move_lengths_agree_in_the_triad_and_every_numeric_move_route() {
     }
 }
 
+/// In an inch design with `w` at 1/8 in, `w + 1/8` is a quarter of an inch where the triad stands,
+/// in the quick preview and in the model. The command gets the text as typed.
+#[test]
+fn a_body_moves_by_a_number_beside_a_parameter_as_shown() {
+    let mut s = solidcraft_engine_app::session();
+    s.execute("solid.box", &json!({"length":20,"width":20,"height":20})).unwrap();
+    s.execute("document.units", &json!({"units":"in"})).unwrap();
+    s.execute("parameters.add", &json!({"name":"w","expression":"1/8"})).unwrap();
+    let mut app = SolveApp::new(s, Services::default());
+    for text in ["w + 1/8", "max(w, 1/4)"] {
+        let mut d = move_dialog(TRANSLATE);
+        d.kind = kind(TRANSLATE, &app.session.doc);
+        if let Kind::Move { x, .. } = &mut d.kind {
+            *x = text.into();
+        }
+        let (command, p) = crate::dialogs::apply_commands(&app, &d).unwrap().remove(0);
+        assert_eq!((command.as_str(), &p["translate"][0]), ("solid.move", &json!(text)));
+        let center = triad(&app, &d).unwrap().center;
+        assert!(center.dist(Vec3::new(16.35, 10.0, 10.0)) < 1e-9, "{text}: {center:?}");
+        assert_shown_where_ok_puts_it(&mut app, &d);
+    }
+}
+
 /// After a body is picked, Point to Point, Point to Position and Rotate go on to their empty
 /// From, Point or Axis, so the next click picks that instead of another body (#6170). Free
 /// Move stays on Bodies: its Pivot is optional.
@@ -4111,6 +4134,22 @@ fn component_move_inch_design_preserves_expr_and_normalizes_bare_number() {
     assert_eq!(moves[0].translate[1], "1.5 in");
     let bounds = h.app.session.world_state().unwrap().body("Peg").unwrap().mesh().bounds();
     assert!((bounds.min.x - 25.4).abs() < 1e-4 && (bounds.min.y - 38.1).abs() < 1e-4, "{bounds:?}");
+}
+
+/// A component moved by its placement goes as far as a body does: `gap + 1/8` with `gap` at 1 in is
+/// 1 1/8 in. A formula in which the unit has no place is refused.
+#[test]
+fn component_move_reads_a_number_beside_a_parameter_in_the_designs_unit() {
+    let (mut h, occurrence) = click_cube_in_move(true, false);
+    h.app.run("document.units", json!({"units": "in"})).unwrap();
+    h.app.run("parameters.add", json!({"name": "gap", "expression": "1 in"})).unwrap();
+    h.app.dialog.as_mut().unwrap().extra.insert("capture".into(), json!(false));
+    type_x(&mut h, "max(gap, 1/8)");
+    let e = commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap_err();
+    assert!(e.contains("write the unit of each length in `max(gap, 1/8)`"), "{e}");
+    type_x(&mut h, "gap + 1/8");
+    press_ok(&mut h);
+    assert!((placement_x(&h, occurrence) - 28.575).abs() < 1e-6, "{}", placement_x(&h, occurrence));
 }
 
 #[test]
