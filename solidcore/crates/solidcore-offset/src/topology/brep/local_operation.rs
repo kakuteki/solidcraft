@@ -2298,9 +2298,20 @@ pub(crate) fn local_operation_for_thread(
     // between its two ends, too short for the checks where a wall moves by a few microns there.
     // Refused with one, the operation is made with such corners left on that edge, as they were before.
     // Those that open wider open again, as else a step could stand in front of the wall.
+    let again = same.clone();
+    std::env::set_var("SC_LEFT", "0.01");
     match every_attempt(k, b, faces, same, notifications, moves, None) {
-        Err(e) if !e.is_cancelled() => Err(refused),
-        done => done,
+        Err(e) if !e.is_cancelled() => {
+            eprintln!("DBG opened {} first {refused:?} second {e:?}", opened.get());
+            std::env::set_var("SC_LEFT", "1e9");
+            let third = every_attempt(k, b, faces, again, notifications, moves, None);
+            eprintln!("DBG third {third:?}");
+            third
+        }
+        done => {
+            eprintln!("DBG opened {} first {refused:?} second {done:?}", opened.get());
+            done
+        }
     }
 }
 
@@ -2931,7 +2942,8 @@ fn local_operation_on(
         executive.set_exact_blunt_ends();
     }
     if how.opened_beside.is_none() {
-        executive.set_left_on_smooth_edges(SLIGHTLY_OPENED);
+        let left = std::env::var("SC_LEFT").ok().and_then(|v| v.parse::<f64>().ok());
+        executive.set_left_on_smooth_edges(left.unwrap_or(SLIGHTLY_OPENED));
     }
     // the shell faces get copied without being offset: none
     executive.set_shell_faces(&[]);
