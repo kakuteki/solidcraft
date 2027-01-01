@@ -49857,22 +49857,18 @@ mod round_into_wall {
         assert!(rel(got, expect) < 1e-7, "took {got}, not {expect}");
     }
 
-    /// A round of 4 of the step's top edge beside an arm, x 30..34, and of the upright edge at the
-    /// step's end with it, 6 from the arm. That one's round stays 2 clear of the arm, so the arm's
-    /// side still cuts the top edge's round off alone: 126.82 with the edge beyond the arm.
+    /// A round of 4 of the step's top edge beside an arm, and of the upright edge at the step's end
+    /// with it, 4, 6 or 10 from the arm. That one's round stays 2 and more clear of the arm, or 4
+    /// away ends at its side, so the arm's side still cuts the top edge's round off alone: 133.40,
+    /// 126.82 and 120.24 with the edge beyond the arm.
     ///
-    /// By hand: along the top edge as [`round_down_to_the_plate`], 6 long; and of the upright edge's
-    /// `w = 4 - sqrt(16 - (4 - t)^2)` at `t` into the step, 3 high less the `w` that the top edge's
-    /// has taken there.
+    /// By hand: along the top edge as [`round_down_to_the_plate`], from the arm to the step's end;
+    /// and of the upright edge's `w = 4 - sqrt(16 - (4 - t)^2)` at `t` into the step, 3 high less
+    /// the `w` that the top edge's has taken there.
     #[test]
     fn a_round_of_a_step_s_upright_edge_too_ends_at_an_arm_close_by() {
         use solidcore_ops::PointClass::{Inside, Outside};
         all_fixes();
-        let b = step_behind_arms(&[[30.0, 34.0]], false);
-        let picks = [[37.0, 10.0, 13.0], [40.0, 10.0, 11.5]];
-        let got = blend_at_takes(&b, Blend::Round, &picks, 4.0, "both edges");
-        let corner = |x: f64| b.classify_point([x, 10.1, 12.9]).unwrap();
-        assert_eq!([8.0, 32.0, 37.0].map(corner), [Inside, Inside, Outside]);
         let steps = 20_000_u32;
         let upright: f64 = (0..steps)
             .map(|i| 4.0 - (f64::from(i) + 0.5) / f64::from(steps) * 4.0)
@@ -49881,8 +49877,21 @@ mod round_into_wall {
             .sum::<f64>()
             * 4.0
             / f64::from(steps);
-        let expect = round_down_to_the_plate(4.0, 3.0, 6.0, [0.0; 2]) + upright;
-        assert!(rel(got, expect) < 1e-7, "took {got}, not {expect}");
+        for (from, to) in [(30.0, 34.0), (24.0, 30.0), (34.0, 36.0)] {
+            let at = format!("the arm from {from} to {to}");
+            let b = step_behind_arms(&[[from, to]], false);
+            let picks = [[38.0, 10.0, 13.0], [40.0, 10.0, 11.5]];
+            let got = blend_at_takes(&b, Blend::Round, &picks, 4.0, &at);
+            let corner = |x: f64| b.classify_point([x, 10.1, 12.9]).unwrap();
+            let under = b.classify_point([to - 1.0, 10.1, 10.3]).unwrap();
+            assert_eq!(
+                ([8.0, to - 1.0, 37.0].map(corner), under),
+                ([Inside, Inside, Outside], Inside),
+                "{at}"
+            );
+            let expect = round_down_to_the_plate(4.0, 3.0, 40.0 - to, [0.0; 2]) + upright;
+            assert!(rel(got, expect) < 1e-7, "{at}: took {got}, not {expect}");
+        }
     }
 
     /// T-7242's overhang with a round of 2 under it, the edge ending on a wall at x = 60, and a bar
