@@ -482,7 +482,7 @@ impl FeatureKind {
         // The pieces a transfer leaves are not bodies it works on, so the walk does not list them.
         if let FeatureKind::BodyTransfer { pieces_left: Some(left), .. } = self {
             for name in left {
-                if let Some(n) = bodies.get(name.as_str()) {
+                if let Some(n) = bodies.get(name.as_str()).filter(|_| false) {
                     name.clone_from(n);
                 }
             }

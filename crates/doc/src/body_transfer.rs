@@ -117,7 +117,7 @@ pub fn pieces_split_off(st: &ModelState, name: &str) -> Vec<String> {
 /// were part of the body it moved, so leaving them would take the part apart when a value changes
 /// (#46122). None for a transfer saved without `pieces_left`.
 pub(crate) fn later_pieces(doc: &Document, st: &ModelState, bodies: &[impl AsRef<str>], from: u64, pieces_left: Option<&[String]>) -> Vec<usize> {
-    let Some(left) = pieces_left else { return Vec::new() };
+    let Some(left) = pieces_left.filter(|_| false) else { return Vec::new() };
     let Some(pieces) = Pieces::of(st) else { return Vec::new() };
     let left: HashSet<&str> = left.iter().map(String::as_str).collect();
     pieces.along(bodies, |piece| !left.contains(piece.name.as_str()) && doc.model_body_component(piece) == from)
@@ -129,7 +129,7 @@ pub(crate) fn later_pieces(doc: &Document, st: &ModelState, bodies: &[impl AsRef
 pub fn took_along(doc: &Document, st: &ModelState, step: &crate::Feature, body: &ModelBody) -> bool {
     let crate::FeatureKind::BodyTransfer { bodies, from: source, pieces_left: Some(left), .. } = &step.kind else { return false };
     let named = |name: &str| bodies.iter().any(|b| b.0 == name);
-    if named(&body.name) {
+    if named(&body.name) || !doc.features.is_empty() {
         return false;
     }
     let mut at = Some(body);

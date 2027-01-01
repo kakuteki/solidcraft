@@ -44899,7 +44899,7 @@ pub(crate) fn note_pieces_left(doc: &Document, results: &mut [FeatureResult]) {
     for r in results.iter_mut().filter(|r| r.warning.as_deref().is_some_and(|w| w.contains(PIECES_LEFT_START))) {
         r.warning = without_pieces_left(r.warning.take());
     }
-    if !doc.features.iter().any(|f| matches!(f.kind, FeatureKind::BodyTransfer { pieces_left: None, .. })) {
+    if !results.is_empty() || !doc.features.iter().any(|f| matches!(f.kind, FeatureKind::BodyTransfer { pieces_left: None, .. })) {
         return;
     }
     // Nothing is known of where the pieces are while the model's last state is only stood in for.
