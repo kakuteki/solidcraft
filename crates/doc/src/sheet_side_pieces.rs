@@ -96,14 +96,11 @@ impl Document {
         });
     }
 
-    /// The lines `gone` of sketch `sketch` became part of `kept`, which draws their side of a sheet from here on, whether
-    /// the edge flange or hem there stood on `kept` before or not.
+    /// The lines `gone` of sketch `sketch` became part of `kept`, which draws their side of a sheet from here on.
     pub fn follow_merged_sides(&mut self, sketch: u64, kept: &str, gone: &[String]) {
         self.change_side_lines(sketch, &|lines| {
-            for line in lines.iter_mut() {
-                if gone.contains(line) {
-                    *line = kept.to_string();
-                }
+            if lines.iter().any(|l| l == kept) {
+                lines.retain(|l| !gone.contains(l));
             }
         });
     }
@@ -171,12 +168,16 @@ pub fn picked_on_each_piece(st: &ModelState, f: &Feature) -> Option<FeatureKind>
         let Some(near) = near.get(k).copied() else { continue };
         for (n, (name, _)) in pieces.iter().enumerate() {
             let Some(at) = middle(name, near) else { continue };
-            // The first is the edge picked; the others have its angle and height, which they are bent at.
-            if n > 0 {
-                add_edge(&mut kind, k, at);
-                continue;
-            }
+            // The first is the edge picked; the others take its angle and height as the window sends none for them.
             let picked = match &mut kind {
+                FeatureKind::SheetFlange { edges, .. } if n > 0 => {
+                    edges.push(FlangeEdge::at(at));
+                    None
+                }
+                FeatureKind::SheetHem { edges, .. } if n > 0 => {
+                    edges.push(Position(at));
+                    None
+                }
                 FeatureKind::SheetFlange { edges, .. } => edges.get_mut(k).map(|e| &mut e.point),
                 FeatureKind::SheetHem { edges, .. } => edges.get_mut(k),
                 _ => None,
