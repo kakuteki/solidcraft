@@ -49268,10 +49268,14 @@ mod round_into_wall {
     }
 
     /// Where the plane of the arm's side doesn't tell where the chamfer ends, it is refused, and not
-    /// left on the edge beyond the arm (293.33, 298.62 and 271.87 taken).
+    /// left on the edge beyond the arm (293.33, 298.62, 271.87 and 293.33 taken).
     #[test]
     fn a_chamfer_past_the_far_side_of_an_arm_is_refused() {
         all_fixes();
+        // the first one, with its far edge rounded: no planar wall of it ends at the edge beyond
+        let rounded = arm_along([[16.0, 10.5], [17.0, 10.5], [22.0, 13.0], [16.0, 13.0]]);
+        let far = edge_at(&rounded, [16.0, 6.5, 13.0]);
+        blend(&rounded, Blend::Round, &[far], &[1.0], &[], Corners::Filled).unwrap();
         for (arm, at) in [
             // 4 below the edge the side's plane is 8 back, past the arm's 6 at the top
             (
@@ -49295,6 +49299,7 @@ mod round_into_wall {
                 ]),
                 "a side in two halves",
             ),
+            (rounded, "leading back under an arm rounded on its far side"),
         ] {
             step_blend_is_refused(&step_behind(arm), Blend::Chamfer, 30.0, 4.0, at);
         }
@@ -49446,8 +49451,13 @@ mod round_into_wall {
 
     /// A pin of radius 0.5 in front of the face at `y`, `long` out of it, its axis square to the face
     /// at `x` and `z`.
-    fn pin_in_front([x, y, z]: [f64; 3], long: f64) -> Body {
-        let pin = make_cylinder([0.0; 3], 0.5, long).unwrap();
+    fn pin_in_front(at: [f64; 3], long: f64) -> Body {
+        round_bar_in_front(at, 0.5, long)
+    }
+
+    /// [`pin_in_front`] of any `radius`.
+    fn round_bar_in_front([x, y, z]: [f64; 3], radius: f64, long: f64) -> Body {
+        let pin = make_cylinder([0.0; 3], radius, long).unwrap();
         pin.transform(&[
             [1.0, 0.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
@@ -49703,6 +49713,203 @@ mod round_into_wall {
             let got = before - volume(&b);
             assert!(rel(got, expect) < 1e-7, "{at}: took {got}, not {expect}");
         }
+    }
+
+    /// The blend `size` of all the edges of `b` at `picks`, asked as [`step_blend_takes`] asks it,
+    /// leaves one valid solid. What it takes off.
+    fn blend_at_takes(b: &Body, kind: Blend, picks: &[[f64; 3]], size: f64, at: &str) -> f64 {
+        let before = volume(b);
+        let edges: Vec<usize> = picks.iter().map(|&p| edge_at(b, p)).collect();
+        let sizes = vec![size; edges.len()];
+        let last_try = BlendOptions {
+            square_wall_runs: true,
+            ..BlendOptions::default()
+        };
+        blend_with(b, kind, &edges, &sizes, &[], Corners::Filled, last_try)
+            .unwrap_or_else(|e| panic!("{at}: {e:?}"));
+        assert!(b.check(CheckLevel::All).unwrap().is_valid(), "{at}");
+        assert_eq!(b.solid_count().unwrap(), 1, "{at}");
+        before - volume(b)
+    }
+
+    /// `p` turned about the axis through the origin along (1, 1, 1), by 60 degrees: a turn that
+    /// leaves no face square to an axis, in numbers that need no sine.
+    fn turned([x, y, z]: [f64; 3]) -> [f64; 3] {
+        [
+            (2.0 * x - y + 2.0 * z) / 3.0,
+            (2.0 * x + 2.0 * y - z) / 3.0,
+            (2.0 * y - x + 2.0 * z) / 3.0,
+        ]
+    }
+
+    /// As `a_blend_round_a_plate_s_rim_ends_at_the_front_of_a_rib_between_picked_edges`, with the
+    /// chamfer of 4 round the whole rim, and a rib from the back whose sides lean out over the
+    /// plate, or run askew across it. Its front, 3 behind the plate's front edge, cuts that edge's
+    /// chamfer off. Cut off by the two sides alone, it was undone in front of the rib.
+    ///
+    /// By hand: round a rim `long` the chamfer takes `8 long - 4 (4^3 / 3)`. Of that, at `s` below
+    /// the top the rib leaves its width times `4 - s` at the back and, down to 1, `1 - s` in front.
+    /// It is 6 wide askew, and `6 - 0.8 s` where the sides lean out 0.4 each for each mm up.
+    #[test]
+    fn a_blend_round_a_plate_s_rim_ends_at_the_front_of_a_slanted_rib() {
+        all_fixes();
+        let rim = |long: f64| 8.0 * long - 4.0 * 64.0 / 3.0;
+        let leaning = [[28.0, 20.0], [34.0, 20.0], [36.0, 25.0], [26.0, 25.0]];
+        let leaning = || {
+            with_all(
+                make_box([0.0; 3], [40.0, 30.0, 20.0]).unwrap(),
+                [prism(
+                    leaning.map(|[x, z]| [x, 3.0, z]),
+                    [0.0, 1.0, 0.0],
+                    27.0,
+                )],
+            )
+        };
+        let askew = [[28.0, 3.0], [34.0, 3.0], [46.0, 30.0], [40.0, 30.0]];
+        let askew = with_all(
+            make_box([0.0; 3], [60.0, 30.0, 20.0]).unwrap(),
+            [prism(
+                askew.map(|[x, y]| [x, y, 20.0]),
+                [0.0, 0.0, 1.0],
+                5.0,
+            )],
+        );
+        let on_forty = [
+            [10.0, 0.0],
+            [0.0, 15.0],
+            [14.0, 30.0],
+            [37.0, 30.0],
+            [40.0, 15.0],
+        ];
+        let on_sixty = [
+            [10.0, 0.0],
+            [0.0, 15.0],
+            [20.0, 30.0],
+            [53.0, 30.0],
+            [60.0, 15.0],
+        ];
+        let picks = |on: [[f64; 2]; 5]| on.map(|[x, y]| [x, y, 20.0]);
+        let over_leaning = (48.0 - 0.8 * 32.0 / 3.0) + (3.0 - 0.8 / 6.0);
+        let on_its_side = leaning();
+        let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(turned);
+        on_its_side
+            .transform(&[
+                [x[0], x[1], x[2], 0.0],
+                [y[0], y[1], y[2], 0.0],
+                [z[0], z[1], z[2], 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap();
+        for (b, picks, expect, at) in [
+            (
+                leaning(),
+                picks(on_forty),
+                rim(140.0) - over_leaning,
+                "leaning out",
+            ),
+            (
+                on_its_side,
+                picks(on_forty).map(turned),
+                rim(140.0) - over_leaning,
+                "leaning out, turned",
+            ),
+            (askew, picks(on_sixty), rim(180.0) - 48.0 - 3.0, "askew"),
+        ] {
+            let got = blend_at_takes(&b, Blend::Chamfer, &picks, 4.0, at);
+            assert!(rel(got, expect) < 1e-7, "{at}: took {got}, not {expect}");
+        }
+    }
+
+    /// The chamfer of 4 round the same plate's rim, with a tapered rib from the back, its front 5
+    /// behind the plate's front edge, and a boss of radius 2 whose foot the chamfer comes to. It
+    /// doesn't come to the rib's front, but that wall has to cut it off with the two sides: by
+    /// those alone, the front edge's chamfer was undone all the way between their planes.
+    ///
+    /// By hand, as above: the rib is `6 + 0.1 s` wide, at the back alone; and what lies under the
+    /// boss, from 2 in, is the integral of a circle's segment up to its middle, `2 / 3 * 2^3`.
+    #[test]
+    fn a_chamfer_round_a_plate_s_rim_goes_round_a_boss_beside_a_tapered_rib() {
+        all_fixes();
+        let along_x = [[28.0, 20.0], [34.0, 20.0], [33.75, 25.0], [28.25, 25.0]];
+        let along_y = [[5.0, 20.0], [30.0, 20.0], [30.0, 25.0], [5.25, 25.0]];
+        let rib = boolean(
+            prism(along_x.map(|[x, z]| [x, 4.0, z]), [0.0, 1.0, 0.0], 26.0),
+            prism(along_y.map(|[y, z]| [27.0, y, z]), [1.0, 0.0, 0.0], 8.0),
+            BooleanOp::Intersect,
+        )
+        .unwrap()
+        .unwrap();
+        let b = with_all(
+            make_box([0.0; 3], [40.0, 30.0, 20.0]).unwrap(),
+            [rib, make_cylinder([12.0, 4.0, 20.0], 2.0, 5.0).unwrap()],
+        );
+        let picks = [
+            [20.0, 0.0],
+            [0.0, 15.0],
+            [14.0, 30.0],
+            [37.0, 30.0],
+            [40.0, 15.0],
+        ];
+        let picks = picks.map(|[x, y]| [x, y, 20.0]);
+        let got = blend_at_takes(&b, Blend::Chamfer, &picks, 4.0, "a boss and a rib");
+        let rim = 8.0 * 140.0 - 4.0 * 64.0 / 3.0;
+        let expect = rim - (48.0 + 0.1 * 32.0 / 3.0) - 16.0 / 3.0;
+        assert!(rel(got, expect) < 1e-7, "took {got}, not {expect}");
+    }
+
+    /// A round of 4 of the step's top edge beside an arm, x 30..34, and of the upright edge at the
+    /// step's end with it, 6 from the arm. That one's round stays 2 clear of the arm, so the arm's
+    /// side still cuts the top edge's round off alone: 126.82 with the edge beyond the arm.
+    ///
+    /// By hand: along the top edge as [`round_down_to_the_plate`], 6 long; and of the upright edge's
+    /// `w = 4 - sqrt(16 - (4 - t)^2)` at `t` into the step, 3 high less the `w` that the top edge's
+    /// has taken there.
+    #[test]
+    fn a_round_of_a_step_s_upright_edge_too_ends_at_an_arm_close_by() {
+        use solidcore_ops::PointClass::{Inside, Outside};
+        all_fixes();
+        let b = step_behind_arms(&[[30.0, 34.0]], false);
+        let picks = [[37.0, 10.0, 13.0], [40.0, 10.0, 11.5]];
+        let got = blend_at_takes(&b, Blend::Round, &picks, 4.0, "both edges");
+        let corner = |x: f64| b.classify_point([x, 10.1, 12.9]).unwrap();
+        assert_eq!([8.0, 32.0, 37.0].map(corner), [Inside, Inside, Outside]);
+        let steps = 20_000_u32;
+        let upright: f64 = (0..steps)
+            .map(|i| 4.0 - (f64::from(i) + 0.5) / f64::from(steps) * 4.0)
+            .map(|t| 4.0 - (16.0 - t * t).sqrt())
+            .map(|w| w * (3.0 - w).max(0.0))
+            .sum::<f64>()
+            * 4.0
+            / f64::from(steps);
+        let expect = round_down_to_the_plate(4.0, 3.0, 6.0, [0.0; 2]) + upright;
+        assert!(rel(got, expect) < 1e-7, "took {got}, not {expect}");
+    }
+
+    /// T-7242's overhang with a round of 2 under it, the edge ending on a wall at x = 60, and a bar
+    /// of radius 3 that stands out of the overhung side beyond: 1.03 from the edge's end, but past
+    /// it, where the round doesn't come. It is no reason to refuse the round.
+    ///
+    /// By hand as beside a pin above (`a_round_beside_a_leaning_wall_is_as_before_with_a_pin_on_the_face`),
+    /// for a round of 2: 36.1652.
+    #[test]
+    fn a_round_that_ends_short_of_a_bar_beyond_an_overhang_is_as_before() {
+        all_fixes();
+        let t = 0.05;
+        let b = with_all(
+            block_with_an_overhang(t),
+            [
+                make_box([60.0, 0.0, -10.0], [20.0, 30.0, 30.0]).unwrap(),
+                round_bar_in_front([64.0, 0.0, 0.5], 3.0, 3.0),
+            ],
+        );
+        let before = volume(&b);
+        let edge = edge_at(&b, [50.0, 0.0, 0.0]);
+        blend(&b, Blend::Round, &[edge], &[2.0], &[], Corners::Filled).unwrap();
+        assert!(b.check(CheckLevel::All).unwrap().is_valid());
+        let got = before - volume(&b);
+        let under = (PI / 4.0 - 2.0 / 3.0) * 8.0 / t;
+        let expect = under + (60.0 - 2.0 / t) * (1.0 - PI / 4.0) * 4.0;
+        assert!(rel(got, expect) < 1e-7, "took {got}, not {expect}");
     }
 
     /// A flat arm x 0..20, y -6.3..6.3 running into a round hub of radius 7 about the z axis
