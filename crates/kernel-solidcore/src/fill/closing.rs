@@ -147,6 +147,8 @@ pub fn patched_bodies(bodies: &[&Body], at: &[Vec3]) -> Vec<usize> {
 /// closed in itself. Where a pick is left with edges of several bodies, the first body's is tried
 /// first, then those of bodies another pick is on alone, then the others, each in the bodies' order.
 pub(super) fn closing_patch_parts(bodies: &[&Body], at: &[Vec3]) -> Option<Vec<usize>> {
+    // Undone: no other bodies than the nearest are looked at.
+    let bodies = bodies.get(..1)?;
     if bodies.len() < 2 || at.len() > MAX_EDGES {
         return None;
     }
