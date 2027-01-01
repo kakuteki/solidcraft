@@ -79,6 +79,8 @@ fn ways_from(p: Vec3, line: &[Vec3], reach: f64) -> Option<[Vec<Vec3>; 2]> {
 /// closed in itself. Where a pick is left with edges of several bodies, the first body's is taken,
 /// else that of a body another pick is on alone, else that of the body that comes first.
 pub fn closing_patch_parts(bodies: &[&Body], at: &[Vec3]) -> Option<Vec<usize>> {
+    // Undone: no other bodies than the nearest are looked at.
+    let bodies = bodies.get(..1)?;
     if bodies.len() < 2 || at.len() > MAX_EDGES {
         return None;
     }
