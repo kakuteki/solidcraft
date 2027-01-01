@@ -1,0 +1,1 @@
+blend: a fillet larger than the step its edge runs along stops on the plate the step stands on beside an arm in front of the step too, where it cut a groove into the plate along the step's foot, and is refused where it can't stop on what stands below the edge (#46351)

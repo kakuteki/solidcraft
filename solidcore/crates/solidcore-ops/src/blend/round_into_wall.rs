@@ -52,7 +52,8 @@
 //! edges' ends ([`run_no_further`]), and where that gives nothing the outlines are drawn in
 //! close beside the walls ([`WallColumn::drawn_in`]) once more. Where the run goes round an arm,
 //! the wall the picked edge runs into cuts the blend off alone ([`WallColumn::cut_off`]). The
-//! edges found must run no further beside leaning planes either ([`may_run_on`]).
+//! edges found must run no further beside leaning planes either ([`may_run_on`]). A round that
+//! comes past other planes on the face, as the plate a step stands on, stops on them too ([`plan`]).
 //!
 //! Both kinds are columns of feet that close no loop ([`WallColumn::open`]), and two things
 //! hold for both. A blend refused as having no room on its face is built here only beside a wall
@@ -722,7 +723,8 @@ fn into_planned_walls(
         let Some(picked) = convex_edges(k, b, copied_order, edges)? else {
             return Ok(Ok(None));
         };
-        let mut columns = plan(k, b, &picked, size, square_runs, round_walls)?;
+        let round = kind == Blend::Round;
+        let mut columns = plan(k, b, &picked, size, square_runs, round_walls, round)?;
         if round_walls && !columns.iter().any(WallColumn::round) {
             return Ok(Ok(None));
         }
@@ -1079,7 +1081,7 @@ pub(super) fn separate_square_runs(
                 return Ok(Ok(None));
             }
         }
-        let square = plan(k, b, &picked, size, true, false)?
+        let square = plan(k, b, &picked, size, true, false, false)?
             .iter()
             .any(|c| !c.half_spaces.is_empty() && !c.leans());
         Ok(Ok::<_, Error>(square.then_some(run)))
@@ -1120,7 +1122,7 @@ pub(super) fn plans_square_runs(
                 return Ok(false);
             }
         }
-        Ok(plan(k, b, &picked, size, true, false)?
+        Ok(plan(k, b, &picked, size, true, false, false)?
             .iter()
             .any(|c| !c.half_spaces.is_empty() && !c.leans()))
     })

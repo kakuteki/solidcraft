@@ -1081,6 +1081,41 @@ fn cylinder_along(
     })
 }
 
+/// Not the fork's (SolidCraft #46351): whether a round of `size` along an edge of `picked` on face
+/// `f` (outward normal `up`) comes past the foot `g` of a wall on that face: nearer to it than where
+/// the round touches the face ([`contacts`]), at [`SAMPLES`] points along either. A foot that a
+/// picked edge ends on is where the round ends, not one it comes past.
+fn round_comes_past(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    up: Vec3,
+    g: EdgeId,
+    picked: &[EdgeId],
+    size: f64,
+) -> Result<bool> {
+    let tolerance = vertex::corner::xsect_tol_3d_of_brep(k, b).max(1e-6 * size.max(1.0));
+    let at_foot: Vec<VertexId> = ends(b, g)?.into_iter().flatten().collect();
+    let mut past = false;
+    for &q in picked {
+        if !edge::faces(b, q, None)?.contains(&f) {
+            continue;
+        }
+        if ends(b, q)?.is_some_and(|at| at.iter().any(|v| at_foot.contains(v))) {
+            return Ok(false);
+        }
+        let reach = contacts(k, b, f, up, q)?.map_or(size, |c| size * c.of_round);
+        for (from, to) in [(g, q), (q, g)] {
+            for i in 0..=SAMPLES {
+                let p = edge_point(k, b, from, f64::from(i) / f64::from(SAMPLES))?;
+                past =
+                    past || edge_closest_point(k, b, to, p)?.closest.distance < reach - tolerance;
+            }
+        }
+    }
+    Ok(past)
+}
+
 /// Not the fork's (T-7242): the open runs `feet` (each a foot and its wall) grouped
 /// into runs joined end to end at their vertices.
 fn runs(b: &Brep, feet: &[Foot]) -> Result<Vec<Vec<Foot>>> {
@@ -2350,6 +2385,8 @@ struct Feet {
     /// The feet of plane walls at any other slope and, where asked for, of cylinders about an axis
     /// along the face.
     slanted: Vec<Foot>,
+    /// The feet of every other wall.
+    others: Vec<EdgeId>,
 }
 
 /// The concave edges of the flat face `f` (outward normal `up`) that are not in `picked`, with
@@ -2368,6 +2405,7 @@ fn feet_on(
         walls: Vec::new(),
         planar: Vec::new(),
         slanted: Vec::new(),
+        others: Vec::new(),
     };
     for g in face4::edges(b, f, None, false, None)? {
         if picked.contains(&g) || !is_concave_edge(k, b, g)? {
@@ -2390,6 +2428,8 @@ fn feet_on(
             || (round_walls && cylinder_along(k, b, *w, up)?.is_some())
         {
             out.slanted.push((g, *w));
+        } else {
+            out.others.push(g);
         }
     }
     Ok(out)
@@ -2412,6 +2452,13 @@ fn feet_on(
 /// foot of theirs is read, and the planes beside them are planned alone. Asked for last too, so
 /// that a blend that builds beside those planes stays as it is.
 ///
+/// `round`: the blend is a round. Beside an open run planned, every other run of planes that the
+/// round comes past ([`round_comes_past`]) is planned with it then, as the plate a step stands on:
+/// the first run's box takes those walls away with its own, and the round would go on into them.
+/// Nothing is planned where such a run is no common part nor union of its walls, or where the round
+/// comes past another wall than a plane. A chamfer larger than its step goes on into the plate
+/// without an arm too, and is left to.
+///
 /// # Errors
 /// [`SolidError::InvalidInput`] for no edges or a size not finite and positive; the kernel's
 /// errors reading the faces, edges and surfaces.
@@ -2422,6 +2469,7 @@ pub fn plan(
     size: f64,
     square_runs: bool,
     round_walls: bool,
+    round: bool,
 ) -> Result<Vec<WallColumn>> {
     check_asked(picked, size)?;
     // the body's box, read once the first wall loop is found: a plan that finds none (most
@@ -2446,6 +2494,7 @@ pub fn plan(
                 mut walls,
                 planar,
                 slanted,
+                others,
             } = feet_on(k, b, f, up, picked, round_walls)?;
             if feet.is_empty() && slanted.is_empty() {
                 continue;
@@ -2533,15 +2582,47 @@ pub fn plan(
                 .map(|c| (*c - origin).dot(up))
                 .fold(0.0_f64, f64::max)
                 + size;
+            let mut planned = Vec::new();
+            let mut left = Vec::new();
             for run in runs(b, &open)? {
                 let leans = run.iter().any(|foot| leaning.contains(foot));
-                if !(leans || (square_runs && run_meets_picked(b, &run, f, picked)?)) {
-                    continue;
+                if leans || (square_runs && run_meets_picked(b, &run, f, picked)?) {
+                    if let Some(c) = half_space_column(k, b, f, up, &run, picked, size, below)? {
+                        planned.push(c);
+                        continue;
+                    }
                 }
-                if let Some(column) = half_space_column(k, b, f, up, &run, picked, size, below)? {
-                    columns.push(column);
+                left.push(run);
+            }
+            // (SolidCraft #46351) what else on the face the round comes past
+            if round && !planned.is_empty() {
+                let mut lost = others;
+                if found.is_none() {
+                    // (else planned below, in loops or as cylinders carried on)
+                    let curved = walls.iter().filter(|(_, w)| !matches!(w, Wall::Plane));
+                    lost.extend(curved.map(|&(g, _)| g));
+                }
+                for g in lost {
+                    if round_comes_past(k, b, f, up, g, picked, size)? {
+                        return Ok(Vec::new());
+                    }
+                }
+                for run in left {
+                    let mut past = false;
+                    for &(g, _) in &run {
+                        past = past || round_comes_past(k, b, f, up, g, picked, size)?;
+                    }
+                    if !past {
+                        continue;
+                    }
+                    let Some(c) = half_space_column(k, b, f, up, &run, picked, size, below)? else {
+                        return Ok(Vec::new());
+                    };
+                    // (the outline drawn in close to the feet would not hold all the round takes)
+                    planned.push(WallColumn { beside: None, ..c });
                 }
             }
+            columns.extend(planned);
             let Some((found, carried)) = found else {
                 continue;
             };

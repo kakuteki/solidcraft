@@ -48989,32 +48989,153 @@ mod round_into_wall {
         assert!(rel(got, 144.0) < 1e-9, "took {got}, not 144");
     }
 
-    /// A round of 4 on the step 3 high leaves the edge beyond the arm alone as the chamfer does
-    /// (117.61 with that edge). Its section is that of a round of 4 on a higher step,
-    /// `(1 - pi / 4) 4^2`. The last 1 of it lies below the plate's top, `4 - sqrt(16 - h^2)` wide
-    /// at `h` from its lower end. The rib's round stops on the plate's top, without that part. How
-    /// much of it the round beside the arm takes is not held here, only that it takes the rest.
+    /// What a round of `r` takes off a step `high` high down to the plate it stands on, along a
+    /// piece of its top edge `long` long that ends on a plane, `askew` nearer for each mm down and
+    /// `back` further for each mm into the step.
+    ///
+    /// By hand: at `s` below the edge the round is `w = r - sqrt(r^2 - (r - s)^2)` wide, so this is
+    /// the integral of `w (long - askew s) + back w^2 / 2` over `s` from 0 to `high`.
+    fn round_down_to_the_plate(r: f64, high: f64, long: f64, [askew, back]: [f64; 2]) -> f64 {
+        let low = r - high;
+        let half = r * r - low * low;
+        // the integral of `sqrt(r^2 - h^2)` from `low` to `r`
+        let arc = (r * r * PI / 2.0 - low * half.sqrt() - r * r * (low / r).asin()) / 2.0;
+        let wide = r * high - arc;
+        let down = r * wide - r * half / 2.0 + half * half.sqrt() / 3.0;
+        let squared = 2.0 * r * r * high - (r * r * r - low * low * low) / 3.0 - 2.0 * r * arc;
+        long * wide - askew * down + back * squared / 2.0
+    }
+
+    /// As [`step_blend_takes`] for a round, and the plate, whose top is at `z`, is as it was at the
+    /// step's foot at each `x` of `plate`.
+    fn step_round_takes(
+        b: &Body,
+        [x, size]: [f64; 2],
+        left: &[f64],
+        (z, plate): (f64, &[f64]),
+        at: &str,
+    ) -> f64 {
+        let got = step_blend_takes(b, Blend::Round, x, size, left, at);
+        for &x in plate {
+            let below = b.classify_point([x, 10.01, z - 0.05]).unwrap();
+            let inside = solidcore_ops::PointClass::Inside;
+            assert_eq!(below, inside, "{at}: the plate at x = {x}");
+        }
+        got
+    }
+
+    /// SolidCraft #46298, #46351: a round larger than the step is high, beside an arm in front of
+    /// it, leaves the edge beyond the arm alone as the chamfer does, and stops on the plate's top as
+    /// beside a rib. It went on into the plate, a groove all along the step's foot: with the edge
+    /// beyond the arm 117.61 for the round of 4, and 500.18 for the one of 7 on the higher step.
     #[test]
     fn a_round_larger_than_its_step_ends_at_an_arm_level_with_the_step() {
         all_fixes();
-        let whole = (1.0 - PI / 4.0) * 16.0;
-        // (the integral of `sqrt(16 - h^2)` from 0 to 1 is `(sqrt(15) + 16 asin(1 / 4)) / 2`)
-        let below = 4.0 - f64::midpoint(15.0_f64.sqrt(), 16.0 * 0.25_f64.asin());
-        for (x, long, left) in [(30.0, 18.0, [8.0, 19.0]), (8.0, 16.0, [19.0, 30.0])] {
-            let rib = step_behind_arms(&[[16.0, 22.0]], true);
-            let got = step_blend_takes(&rib, Blend::Round, x, 4.0, &left, "the rib");
-            let stops = (whole - below) * long;
-            assert!(
-                rel(got, stops) < 1e-7,
-                "{x}: the rib's {got}, by hand {stops}"
+        let arm: &[[f64; 2]] = &[[16.0, 22.0]];
+        // (a rib or an arm, where the edge is picked, the size, its length, the others, the plate)
+        for (solid, x, size, long, left, plate) in [
+            (true, 30.0, 4.0, 18.0, [8.0, 19.0], [24.5, 30.0, 39.0]),
+            (false, 30.0, 3.1, 18.0, [8.0, 19.0], [24.5, 30.0, 39.0]),
+            (false, 30.0, 4.0, 18.0, [8.0, 19.0], [24.5, 30.0, 39.0]),
+            (false, 30.0, 5.0, 18.0, [8.0, 19.0], [24.5, 30.0, 39.0]),
+            (false, 30.0, 7.0, 18.0, [8.0, 19.0], [24.5, 30.0, 39.0]),
+            (false, 8.0, 4.0, 16.0, [19.0, 30.0], [1.0, 8.0, 14.0]),
+        ] {
+            let at = format!("rib {solid}, {size} at {x}");
+            let b = step_behind_arms(arm, solid);
+            let got = step_round_takes(&b, [x, size], &left, (10.0, &plate), &at);
+            let expect = round_down_to_the_plate(size, 3.0, long, [0.0; 2]);
+            assert!(rel(got, expect) < 1e-7, "{at}: took {got}, not {expect}");
+        }
+        // a step 5 high and an arm 1 above the plate
+        for size in [5.0, 7.0] {
+            let at = format!("5 high, {size}");
+            let b = with_all(
+                make_box([0.0, -4.0, 0.0], [56.0, 38.0, 8.0]).unwrap(),
+                [
+                    make_box([0.0, 10.0, 8.0], [56.0, 14.0, 5.0]).unwrap(),
+                    make_box([20.0, 0.0, 8.0], [9.0, 3.0, 5.0]).unwrap(),
+                    make_box([20.0, 3.0, 9.0], [9.0, 7.0, 4.0]).unwrap(),
+                ],
             );
-            let b = step_behind_arms(&[[16.0, 22.0]], false);
-            let got = step_blend_takes(&b, Blend::Round, x, 4.0, &left, "the arm");
-            assert!(
-                got > stops * (1.0 - 1e-7) && got < whole * long * (1.0 + 1e-7),
-                "{x}: the arm's {got}, by hand {stops} to {}",
-                whole * long
-            );
+            let got = step_round_takes(&b, [45.0, size], &[10.0, 24.0], (8.0, &[32.0, 45.0]), &at);
+            let expect = round_down_to_the_plate(size, 5.0, 27.0, [0.0; 2]);
+            assert!(rel(got, expect) < 1e-7, "{at}: took {got}, not {expect}");
+        }
+    }
+
+    /// SolidCraft #46350, #46351: both at once. The round ends on the plane of the arm's side and
+    /// on the plate: 115.48, 119.73, 118.48 and 116.73 taken with the edge beyond the arm and the
+    /// groove in the plate, for the round of 4 and each arm with one side askew.
+    #[test]
+    fn a_round_larger_than_its_step_ends_on_an_arm_s_slanted_side_and_on_the_plate() {
+        all_fixes();
+        let askew = |[left, right]: [f64; 2]| {
+            arm_along([[left, 10.5], [right, 10.5], [22.0, 13.0], [16.0, 13.0]])
+        };
+        let tapered =
+            |right: f64| arm_from_above([[16.0, 3.0], [right, 3.0], [22.0, 10.0], [16.0, 10.0]]);
+        let back = 2.0 / 7.0;
+        for (arm, x, size, long, slant, left, at) in [
+            (
+                askew([16.0, 24.0]),
+                30.0,
+                4.0,
+                18.0,
+                [0.8, 0.0],
+                [8.0, 19.0],
+                "wider below",
+            ),
+            (
+                askew([16.0, 24.0]),
+                30.0,
+                5.0,
+                18.0,
+                [0.8, 0.0],
+                [8.0, 19.0],
+                "wider below, 5",
+            ),
+            (
+                askew([16.0, 20.0]),
+                30.0,
+                4.0,
+                18.0,
+                [-0.8, 0.0],
+                [8.0, 19.0],
+                "narrower below",
+            ),
+            (
+                askew([14.0, 24.0]),
+                8.0,
+                4.0,
+                16.0,
+                [0.8, 0.0],
+                [19.0, 30.0],
+                "both sides",
+            ),
+            (
+                tapered(24.0),
+                30.0,
+                4.0,
+                18.0,
+                [0.0, back],
+                [8.0, 19.0],
+                "wider in front",
+            ),
+            (
+                tapered(20.0),
+                30.0,
+                4.0,
+                18.0,
+                [0.0, -back],
+                [8.0, 19.0],
+                "narrower in front",
+            ),
+        ] {
+            let b = step_behind(arm);
+            let got = step_round_takes(&b, [x, size], &left, (10.0, &[x - 4.0, x + 6.0]), at);
+            let expect = round_down_to_the_plate(size, 3.0, long, slant);
+            assert!(rel(got, expect) < 1e-7, "{at}: took {got}, not {expect}");
         }
     }
 
@@ -49301,6 +49422,198 @@ mod round_into_wall {
         let got = before - volume(&b);
         let expect = 1.0 / (6.0 * 0.05) + (40.0 - 1.0 / 0.05) / 2.0 + 10.0 + 10.0;
         assert!(rel(got, expect) < 1e-9, "took {got}, not {expect}");
+    }
+
+    /// A pin of radius 0.5 in front of the face at `y`, `long` out of it, its axis square to the face
+    /// at `x` and `z`.
+    fn pin_in_front([x, y, z]: [f64; 3], long: f64) -> Body {
+        let pin = make_cylinder([0.0; 3], 0.5, long).unwrap();
+        pin.transform(&[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0, 0.0],
+            [x, y, z, 1.0],
+        ])
+        .unwrap();
+        pin
+    }
+
+    /// SolidCraft #46351: what stands below the edge beside an arm stops the round of 4, 3 wide to
+    /// the plate, where it stands. Each was cut through, with the edge beyond the arm.
+    ///
+    /// - The plate in front of the step only to x = 30: past it the round has its whole section,
+    ///   `(1 - pi / 4) 4^2`.
+    /// - A bar against the step, x 30..32, from 1 to 2 below the edge: what lies behind it is left.
+    /// - A longer step, the edge 48 and 108 long, past where the arm's own walls are given back.
+    /// - A rib at x = 34, in one run of walls with the plate.
+    /// - An arm at x = 100 whose lower part stands out, 6 below the edge: the round doesn't come to
+    ///   it, and its walls, no common part and no union, need not be carried on.
+    #[test]
+    fn a_round_beside_an_arm_stops_on_what_stands_below_it() {
+        all_fixes();
+        let whole = (1.0 - PI / 4.0) * 16.0;
+        let stops = |high: f64, long: f64| round_down_to_the_plate(4.0, high, long, [0.0; 2]);
+        let back = round_down_to_the_plate(4.0, 3.0, 0.0, [0.0, 2.0 / 7.0]);
+        let short_plate = with_all(
+            make_box([0.0, 10.0, 0.0], [40.0, 20.0, 10.0]).unwrap(),
+            [
+                make_box([0.0; 3], [30.0, 10.0, 10.0]).unwrap(),
+                make_box([0.0, 10.0, 10.0], [40.0, 10.0, 3.0]).unwrap(),
+                make_box([16.0, 2.0, 10.0], [6.0, 2.0, 3.0]).unwrap(),
+                make_box([16.0, 4.0, 10.5], [6.0, 6.0, 2.5]).unwrap(),
+            ],
+        );
+        let bar = make_box([30.0, 4.0, 11.0], [2.0, 6.0, 1.0]).unwrap();
+        let with_bar = with_all(step_behind_arms(&[[16.0, 22.0]], false), [bar]);
+        let rib = make_box([34.0, 2.0, 10.0], [3.0, 8.0, 3.0]).unwrap();
+        let tapered = arm_from_above([[16.0, 3.0], [24.0, 3.0], [22.0, 10.0], [16.0, 10.0]]);
+        let stepped = [
+            make_box([100.0, 4.0, 3.0], [4.0, 6.0, 10.0]).unwrap(),
+            make_box([98.0, 4.0, 3.0], [2.0, 6.0, 4.0]).unwrap(),
+        ];
+        for (b, x, expect, left, plate, at) in [
+            (
+                short_plate,
+                28.0,
+                stops(3.0, 8.0) + 10.0 * whole,
+                &[8.0, 19.0][..],
+                &[24.5, 29.0][..],
+                "the plate to x = 30",
+            ),
+            (
+                with_bar,
+                26.0,
+                stops(3.0, 18.0) - (stops(2.0, 2.0) - stops(1.0, 2.0)),
+                &[8.0, 19.0][..],
+                &[24.5, 31.0, 39.0][..],
+                "a bar",
+            ),
+            (
+                long_step(70.0, [0.0, 70.0], 16.0),
+                50.0,
+                stops(3.0, 48.0) + back,
+                &[8.0, 19.0][..],
+                &[24.5, 50.0, 69.0][..],
+                "70 long",
+            ),
+            (
+                long_step(130.0, [0.0, 130.0], 16.0),
+                80.0,
+                stops(3.0, 108.0) + back,
+                &[8.0, 19.0][..],
+                &[24.5, 80.0, 129.0][..],
+                "130 long",
+            ),
+            (
+                with_all(step_behind(tapered), [rib]),
+                28.0,
+                stops(3.0, 12.0) + back,
+                &[8.0, 19.0, 39.0][..],
+                &[24.5, 30.0][..],
+                "a rib",
+            ),
+            (
+                with_all(long_step(120.0, [0.0, 30.0], 16.0), stepped),
+                60.0,
+                stops(3.0, 78.0) + back + 70.0 * (whole - stops(3.0, 1.0)),
+                &[8.0, 19.0, 118.0][..],
+                &[24.5, 29.0][..],
+                "an arm in two steps",
+            ),
+        ] {
+            let got = step_round_takes(&b, [x, 4.0], left, (10.0, plate), at);
+            assert!(rel(got, expect) < 1e-7, "{at}: took {got}, not {expect}");
+        }
+    }
+
+    /// Where the walls that the round comes past can't be given back as they stand, or the edge
+    /// beyond the arm is longer than what is, the round of 4 is refused. It took 117.61 or more, and
+    /// cut the pin loose.
+    #[test]
+    fn a_round_beside_an_arm_that_cannot_stop_on_what_stands_below_it_is_refused() {
+        all_fixes();
+        let with_arm = |more: Body| with_all(step_behind_arms(&[[16.0, 22.0]], false), [more]);
+        // the plate 2 lower from x = 30 on: its walls are neither one common part nor a union
+        let two_levels = with_all(
+            make_box([0.0, 10.0, 0.0], [40.0, 20.0, 10.0]).unwrap(),
+            [
+                make_box([0.0; 3], [30.0, 10.0, 10.0]).unwrap(),
+                make_box([30.0, 0.0, 0.0], [10.0, 10.0, 8.0]).unwrap(),
+                make_box([0.0, 10.0, 10.0], [40.0, 10.0, 3.0]).unwrap(),
+                make_box([16.0, 2.0, 10.0], [6.0, 2.0, 3.0]).unwrap(),
+                make_box([16.0, 4.0, 10.5], [6.0, 6.0, 2.5]).unwrap(),
+            ],
+        );
+        let low_rib = make_box([30.0, 2.0, 10.0], [2.0, 8.0, 1.0]).unwrap();
+        // half of it in front of the step, upright, 1 high
+        let low_post = make_cylinder([29.0, 10.0, 10.0], 1.0, 1.0).unwrap();
+        for (b, x, at) in [
+            (two_levels, 26.0, "a plate at two levels"),
+            (with_arm(low_rib), 26.0, "a low rib"),
+            (
+                with_arm(pin_in_front([31.0, 10.0, 11.5], 6.0)),
+                26.0,
+                "a pin",
+            ),
+            (with_arm(low_post), 34.0, "a low post"),
+            (
+                long_step(200.0, [0.0, 200.0], 100.0),
+                150.0,
+                "100 beyond the arm",
+            ),
+        ] {
+            step_blend_is_refused(&b, Blend::Round, x, 4.0, at);
+        }
+    }
+
+    /// What a round doesn't come past, or is planned in another way, is no reason to refuse it.
+    ///
+    /// - T-7242's overhang with a round of 1 under it, and a pin or a bar 10 above the edge. Under
+    ///   the overhang it takes, of its section `1 - pi / 4`, what lies within `t x` of the edge
+    ///   across its corner: `(pi / 4 - 2 / 3) / t` up to `x = 1 / t`, and all of it from there to 60.
+    /// - A wall leaning over the face of a block, and a pin 1.5 below the edge that its round of 4
+    ///   goes round: what lies behind the pin is left. By hand the integral over the pin's section
+    ///   of the round's width there.
+    #[test]
+    fn a_round_beside_a_leaning_wall_is_as_before_with_a_pin_on_the_face() {
+        all_fixes();
+        let t = 0.05;
+        let under = (PI / 4.0 - 2.0 / 3.0) / t + (60.0 - 1.0 / t) * (1.0 - PI / 4.0);
+        let bar = make_box([48.0, -3.0, 10.0], [4.0, 3.0, 2.0]).unwrap();
+        for (more, at) in [
+            (pin_in_front([50.0, 0.0, 12.0], 3.0), "a pin"),
+            (bar, "a bar"),
+        ] {
+            let b = with_all(block_with_an_overhang(t), [more]);
+            let before = volume(&b);
+            let edge = edge_at(&b, [30.0, 0.0, 0.0]);
+            blend(&b, Blend::Round, &[edge], &[1.0], &[], Corners::Filled)
+                .unwrap_or_else(|e| panic!("{at}: {e:?}"));
+            assert!(b.check(CheckLevel::All).unwrap().is_valid(), "{at}");
+            let got = before - volume(&b);
+            assert!(rel(got, under) < 1e-7, "{at}: took {got}, not {under}");
+        }
+
+        let wall = [[0.0, 3.0], [24.0, 3.0], [22.0, 10.0], [0.0, 10.0]];
+        let b = with_all(
+            make_box([0.0, 10.0, -27.0], [40.0, 20.0, 40.0]).unwrap(),
+            [
+                prism(wall.map(|[x, y]| [x, y, -27.0]), [0.0, 0.0, 1.0], 40.0),
+                pin_in_front([31.0, 10.0, 11.5], 6.0),
+            ],
+        );
+        let wide = |s: f64| 4.0 - (16.0 - (4.0 - s) * (4.0 - s)).sqrt();
+        // at `1.5 - sin(a) / 2` below the edge the pin is `cos(a)` wide
+        let steps = 2000;
+        let behind: f64 = (0..steps)
+            .map(|i| ((f64::from(i) + 0.5) / f64::from(steps) - 0.5) * PI)
+            .map(|a| wide(1.5 - a.sin() / 2.0) * a.cos() * a.cos() / 2.0)
+            .sum::<f64>()
+            * PI
+            / f64::from(steps);
+        let expect = round_down_to_the_plate(4.0, 4.0, 18.0, [0.0, 2.0 / 7.0]) - behind;
+        let got = step_blend_takes(&b, Blend::Round, 26.0, 4.0, &[5.0], "a leaning wall");
+        assert!(rel(got, expect) < 1e-7, "took {got}, not {expect}");
     }
 
     /// A flat arm x 0..20, y -6.3..6.3 running into a round hub of radius 7 about the z axis

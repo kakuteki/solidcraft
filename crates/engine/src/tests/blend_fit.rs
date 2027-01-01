@@ -3155,13 +3155,18 @@ fn a_chamfer_before_a_slot_stops_at_the_slot() {
 /// for the 4 mm chamfer of either, 117.61 for the 4 mm round.
 ///
 /// By hand, the chamfer's triangle along the picked edge; a solid rib in the bracket's place always
-/// gave that. A round takes at most `(1 - pi / 4) 4^2` along it, less where it stops on the plate,
-/// and so does a chamfer with Keep edges on, which may end on the step's foot: those are held
+/// gave that. A chamfer with Keep edges on may end on the step's foot and take less: it is held
 /// between that and 0.7 of it.
+///
+/// #46351: the round took a groove out of the plate too. Like the rib's, it stops on the plate: of its
+/// section, `(1 - pi / 4) 4^2`, the last mm is left, `4 - sqrt(16 - h^2)` wide at `h` above its lower
+/// end.
 #[test]
 fn a_blend_wider_than_its_step_leaves_the_edge_beyond_a_bracket() {
     let (chamfer, fillet) = ("solid.chamfer", "solid.fillet");
-    let round = (1.0 - PI / 4.0) * 16.0;
+    // the integral of `sqrt(16 - h^2)` from 0 to 1 is `(sqrt(15) + 16 asin(1 / 4)) / 2`
+    let below = 4.0 - f64::midpoint(15.0_f64.sqrt(), 16.0 * 0.25_f64.det_asin());
+    let round = (1.0 - PI / 4.0) * 16.0 - below;
     let mut wrong = Vec::new();
     // (a rib or the bracket, where the edge is picked, the blend, its section, whether held exactly)
     for (rib, x, command, sizes, section, held) in [
@@ -3174,9 +3179,11 @@ fn a_blend_wider_than_its_step_leaves_the_edge_beyond_a_bracket() {
         (false, 30.0, chamfer, json!({"distance": 4, "distance2": 2}), 4.0, true),
         (false, 30.0, chamfer, json!({"distance": 3.1, "overflow": "keep_edges"}), 3.1 * 3.1 / 2.0, false),
         (false, 30.0, chamfer, json!({"distance": 4, "overflow": "keep_edges"}), 8.0, false),
-        (false, 30.0, fillet, json!({"radius": 4}), round, false),
-        (false, 8.0, fillet, json!({"radius": 4}), round, false),
-        (false, 30.0, fillet, json!({"radius": 4, "overflow": "roll_past"}), round, false),
+        (true, 30.0, fillet, json!({"radius": 4}), round, true),
+        (false, 30.0, fillet, json!({"radius": 4}), round, true),
+        (false, 8.0, fillet, json!({"radius": 4}), round, true),
+        (false, 30.0, fillet, json!({"radius": 4, "overflow": "roll_past"}), round, true),
+        (false, 30.0, fillet, json!({"radius": 4, "overflow": "keep_edges"}), round, true),
     ] {
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 40, "width": 30, "height": 10, "body_name": "Plate"}));
@@ -3215,22 +3222,28 @@ fn a_blend_wider_than_its_step_leaves_the_edge_beyond_a_bracket() {
 /// on its left too: 272.92 and 284.58 mm³ for the 4 mm chamfer. It is left alone, and the blend ends
 /// on the plane of the arm's side, `(low - 22) / 2.5` further along the edge for each mm down.
 ///
-/// By hand, the chamfer's depth `4 - s` at `s` below the edge, times what is left of the edge there.
+/// By hand, the chamfer's depth `4 - s` at `s` below the edge, times what is left of the edge there. The
+/// round of 4, which cut a groove into the plate too (#46351), is `w = 4 - sqrt(16 - (4 - s)^2)` deep,
+/// down to the plate at `s` = 3: the integrals of `w` and of `w s` there.
 #[test]
 fn a_blend_wider_than_its_step_ends_on_the_side_of_a_slanted_arm() {
+    let (chamfer, fillet) = ("solid.chamfer", "solid.fillet");
     let (off, on) = (json!({"distance": 4, "overflow": "roll_past"}), json!({"distance": 4, "overflow": "keep_edges"}));
+    let under = 12.0 - (8.0 * PI - 15.0_f64.sqrt() - 16.0 * 0.25_f64.det_asin()) / 2.0;
+    let down = 4.0 * under - 30.0 + 5.0 * 15.0_f64.sqrt();
     let mut wrong = Vec::new();
     for low in [24.0, 20.0] {
         let slant = (low - 22.0) / 2.5;
         let equal = |d: f64| d * d / 2.0 * 18.0 - slant * d * d * d / 6.0;
-        for (sizes, by_hand, built) in [
-            (json!({"distance": 2}), equal(2.0), true),
+        for (command, sizes, by_hand, built) in [
+            (chamfer, json!({"distance": 2}), equal(2.0), true),
             // lower than the step and past the arm's underside: refused, or else right
-            (json!({"distance": 2.9}), equal(2.9), false),
-            (off.clone(), equal(4.0), true),
-            (on.clone(), equal(4.0), true),
+            (chamfer, json!({"distance": 2.9}), equal(2.9), false),
+            (chamfer, off.clone(), equal(4.0), true),
+            (chamfer, on.clone(), equal(4.0), true),
             // 4 into the step and 2 down it: 4 - 2 s deep
-            (json!({"distance": 4, "distance2": 2}), 72.0 - slant * 8.0 / 3.0, true),
+            (chamfer, json!({"distance": 4, "distance2": 2}), 72.0 - slant * 8.0 / 3.0, true),
+            (fillet, json!({"radius": 4}), 18.0 * under - slant * down, true),
         ] {
             let mut s = Session::default();
             run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 40, "width": 30, "height": 10, "body_name": "Plate"}));
@@ -3245,7 +3258,7 @@ fn a_blend_wider_than_its_step_ends_on_the_side_of_a_slanted_arm() {
             let before = volume(&mut s);
             let mut asked = sizes;
             asked["edges"] = json!([[30, 10, 13]]);
-            let made = s.execute("solid.chamfer", &asked);
+            let made = s.execute(command, &asked);
             let taken = before - volume(&mut s);
             if made.is_err() && !built && taken.abs() < 1e-9 {
                 continue;
@@ -3256,6 +3269,39 @@ fn a_blend_wider_than_its_step_ends_on_the_side_of_a_slanted_arm() {
             if (taken - by_hand).abs() > 1e-6 || left != ["inside", "outside"].map(|c| Some(c.to_owned())) {
                 wrong.push(format!("low {low}, {asked}: {taken} off, by hand {by_hand}; {left:?}: {made:?}"));
             }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #46351: a step 5 mm high on a plate 8 mm thick, and an arm in front of it, 1 mm above the plate and
+/// level with the step's top. A 7 mm round of the edge on the arm's right, 27 mm long, went on into the
+/// plate, a groove along the step's foot, and along the edge on the arm's left: 500.18 mm³. It stops on
+/// the plate, as it does without the arm with Keep edges off.
+///
+/// By hand, the round's width `7 - sqrt(49 - h^2)` for `h` from 2, at the plate, to 7, times 27.
+#[test]
+fn a_round_larger_than_its_step_beside_an_arm_stops_on_the_plate() {
+    let under = |h: f64| (h * (49.0 - h * h).sqrt() + 49.0 * (h / 7.0).det_asin()) / 2.0;
+    let by_hand = 27.0 * (35.0 - under(7.0) + under(2.0));
+    let mut wrong = Vec::new();
+    for sizes in [json!({"radius": 7}), json!({"radius": 7, "overflow": "roll_past"}), json!({"radius": 7, "overflow": "keep_edges"})] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 56, "width": 38, "height": 8, "body_name": "Plate"}));
+        for (corner, [length, width, height]) in [([0, 14, 8], [56, 14, 5]), ([20, 4, 8], [9, 3, 5]), ([20, 7, 9], [9, 7, 4])] {
+            let more = json!({"corner": corner, "length": length, "width": width, "height": height, "operation": "join", "targets": ["Plate"]});
+            run(&mut s, "solid.box", more);
+        }
+        let before = volume(&mut s);
+        let mut asked = sizes;
+        asked["edges"] = json!([[45, 14, 13]]);
+        let made = run(&mut s, "solid.fillet", asked.clone());
+        let taken = before - volume(&mut s);
+        // the edge on the arm's left, and the plate by the step's foot
+        let at = run(&mut s, "inspect.classify_points", json!({"body": "Plate", "points": [[10, 14.1, 12.9], [45, 14.01, 7.95]]}));
+        let left = [0, 1].map(|i: usize| at["results"][i]["class"].as_str() == Some("inside"));
+        if (taken - by_hand).abs() > 1e-6 || left != [true; 2] {
+            wrong.push(format!("{asked}: {taken} off, by hand {by_hand}; {left:?}: {made}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
