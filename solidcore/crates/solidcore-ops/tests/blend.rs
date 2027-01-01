@@ -49935,6 +49935,39 @@ mod round_into_wall {
         }
     }
 
+    /// As above with the arm 3 or 2 from the step's end, nearer than the round of 4 reaches: the
+    /// upright edge's comes under the arm. Of the step there, 0.5 high, the arm's side and its
+    /// underside together would give nothing back, and the top edge's round would cut it all along
+    /// the arm. It is refused. 130.11 and 80.75 were taken, with the edge beyond the arm.
+    #[test]
+    fn a_round_of_a_step_s_upright_edge_too_that_comes_under_an_arm_is_refused() {
+        all_fixes();
+        for (from, to) in [(34.0, 37.0), (20.0, 38.0)] {
+            let b = step_behind_arms(&[[from, to]], false);
+            let before = volume(&b);
+            let edges = [[39.0, 10.0, 13.0], [40.0, 10.0, 11.5]].map(|p| edge_at(&b, p));
+            let last_try = BlendOptions {
+                square_wall_runs: true,
+                ..BlendOptions::default()
+            };
+            let refused = blend_with(
+                &b,
+                Blend::Round,
+                &edges,
+                &[4.0; 2],
+                &[],
+                Corners::Filled,
+                last_try,
+            );
+            let taken = before - volume(&b);
+            assert!(
+                refused.is_err(),
+                "the arm from {from} to {to}: {refused:?}, {taken} taken"
+            );
+            assert!(rel(volume(&b), before) < 1e-12);
+        }
+    }
+
     /// T-7242's overhang with a round of 2 under it, the edge ending on a wall at x = 60, and a bar
     /// of radius 3 that stands out of the overhung side beyond: 1.03 from the edge's end, but past
     /// it, where the round doesn't come. It is no reason to refuse the round.
