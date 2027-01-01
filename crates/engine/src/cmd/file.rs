@@ -14089,6 +14089,33 @@ Shape { geometry Box { size 2 2 2 } }",
     }
 
     #[cfg(feature = "solidcore")]
+    /// A check of an import's parts that was cancelled while a command waited for it says nothing of
+    /// them: the reply of `file.insert_step` and of `doc.open` says so, rather than pass them as
+    /// sound (#46277).
+    #[test]
+    fn a_reply_says_that_the_check_of_the_imported_parts_was_cancelled() {
+        use solidcraft_kernel::{ExportBody, api::record::Vec3, box_solid, step_export_bodies};
+        let block = box_solid(Vec3::ZERO, Vec3::new(30.0, 20.0, 10.0)).unwrap();
+        let step = step_export_bodies(&[ExportBody { name: "Block".into(), body: &block, color: None }], &Default::default()).unwrap();
+        let mut doc = Document::new("Holder");
+        let id = doc.add_feature(solidcraft_io::step_import_feature(step.as_bytes(), "part.step").unwrap().kind, None).unwrap();
+        let note = "SMLib's check of the imported parts was cancelled, so none that needs repair is named; the parts are checked when the import is next evaluated";
+        let cancelled = || {
+            let mut s = Session::opened(doc.clone(), None);
+            s.settle_import_checks();
+            let end = s.model.running_import_check_for_tests(id);
+            assert!(s.model.cancel_import_check(id), "the check runs");
+            end(Vec::new());
+            s
+        };
+        let mut s = cancelled();
+        let stop = s.stop_token();
+        let mut inserted = json!({"feature": id, "warnings": []});
+        add_import_check_warnings(&mut s, &stop, &mut inserted);
+        assert_eq!(inserted["warnings"], json!([note]));
+    }
+
+    #[cfg(feature = "solidcore")]
     /// Taking the parts a check healed evaluates the import again, with its read taken from the
     /// recent reads of this process. Where those have let go of it, as when another test empties
     /// them, the file is read again and a second check of its parts starts: `file.insert_step` and
