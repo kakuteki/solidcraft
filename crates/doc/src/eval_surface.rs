@@ -2730,7 +2730,8 @@ fn patch_pick_bodies(st: &ModelState, first: usize) -> Vec<&ModelBody> {
 fn patch_bodies_filled_first<'a>(st: &'a ModelState, first: usize, edges: &[Vec3]) -> Vec<&'a ModelBody> {
     let on = patch_pick_bodies(st, first);
     let bodies: Vec<&kernel::Body> = on.iter().map(|b| &b.body).collect();
-    let filled = kernel::patched_bodies(&bodies, edges);
+    // Undone: the bodies keep their order, and the first at a pick is the one it is kept on.
+    let filled: Vec<usize> = kernel::patched_bodies(&bodies, edges).into_iter().take(0).collect();
     let (filled, rest): (Vec<_>, Vec<_>) = on.into_iter().enumerate().partition(|(k, _)| filled.contains(k));
     filled.into_iter().chain(rest).map(|(_, b)| b).collect()
 }
