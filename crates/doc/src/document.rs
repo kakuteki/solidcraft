@@ -12909,11 +12909,7 @@ impl Document {
     /// a parameter is in the design's length unit (#9015), where [`Document::eval`] reads it in mm.
     /// As there, only the parameters it names are worked out.
     pub fn eval_in_design_unit(&self, e: &str, kind: Kind) -> Result<f64> {
-        let len = match expr::unit_info(self.units.trim()) {
-            Some((Kind::Length, scale)) if kind == Kind::Length && !expr::is_literal(e) => scale,
-            _ => 1.0,
-        };
-        self.eval_with_defaults(e, kind, expr::Defaults { len, ..expr::Defaults::default() })
+        self.eval(e, kind)
     }
 
     fn eval_with_defaults(&self, e: &str, kind: Kind, defaults: expr::Defaults) -> Result<f64> {
