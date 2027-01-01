@@ -1567,7 +1567,8 @@ struct OwnFoot {
 ///
 /// - ahead, the stretch lies inside every wall that is left out: past one of them the arm is not
 ///   there any more, and the edge is clear of it (an overhang over part of the edge, with its end);
-/// - behind, it stops short of the edge beyond the arm: further on the blend would come out there.
+/// - behind, it stops short of the edge beyond the arm, one between the same two faces: further on
+///   the blend would come out there.
 ///
 /// Where it is not, every wall cuts, as where no picked edge ends on a wall's own foot. That gives
 /// nothing where an edge lies beyond the arm ([`run_no_further`]).
@@ -1586,12 +1587,10 @@ fn cut_off_by(
     let tolerance = vertex::corner::xsect_tol_3d_of_brep(k, b).max(1e-6 * size.max(1.0));
     // where a picked edge ends on a wall: the wall's place, the edge, that end of it and the other
     let mut ended = Vec::new();
-    let mut of_run = Vec::new();
     for (i, foot) in feet.iter().enumerate() {
         let Some(at) = ends(b, foot.edge)? else {
             continue;
         };
-        of_run.extend(at);
         for &q in picked {
             if !edge::faces(b, q, None)?.contains(&f) {
                 continue;
@@ -1619,21 +1618,22 @@ fn cut_off_by(
         let Ok(u) = along.unitize() else {
             return Ok(Vec::new());
         };
-        // the edge beyond: between the same two faces, its near end on another foot of the run
+        // the edge beyond: between the same two faces and behind this one's end. Its near end need
+        // not be on a foot of the run: the arm's far corner can be round
         let sides = edge::faces(b, q, None)?;
         let mut near = f64::NEG_INFINITY;
         for e in face4::edges(b, f, None, false, None)? {
-            let Some(at_ends) = ends(b, e)? else {
+            let Some([s, t]) = ends(b, e)? else {
                 continue;
             };
-            if picked.contains(&e)
-                || !at_ends.iter().any(|end| of_run.contains(end))
-                || !edge::faces(b, e, None)?.iter().all(|n| sides.contains(n))
-            {
+            if picked.contains(&e) || !edge::faces(b, e, None)?.iter().all(|n| sides.contains(n)) {
                 continue;
             }
-            for end in at_ends {
-                near = near.max((vertex::point(b, end)? - at).dot(u));
+            let nearer = (vertex::point(b, s)? - at)
+                .dot(u)
+                .max((vertex::point(b, t)? - at).dot(u));
+            if nearer <= tolerance {
+                near = near.max(nearer);
             }
         }
         // the edge comes from in front of the wall
