@@ -6894,6 +6894,9 @@ fn taking_rims_whole(
     kernel.whole_rims.take(true);
     let first = make(kernel);
     let met = kernel.whole_rims.take(false);
+    if met && first.is_err() {
+        eprintln!("  refused with the rims whole: made as before");
+    }
     match first {
         Err(e) if met && !e.is_cancelled() => make(kernel),
         made => made,
@@ -6939,7 +6942,14 @@ fn shell_trying_clearances(
     use crate::offset::shell_seams::Clearance;
     let _ = kernel.open_insets.take();
     let (mut source, mut cleared) = cleared_source(kernel, original, faces, Clearance::Holes)?;
+    eprintln!("   try: splits {splits:?}, holes turned clear");
     let first = shell_of_cleared(kernel, &mut source, &mut cleared, options, faces, splits);
+    eprintln!(
+        "   -> {}",
+        first
+            .as_ref()
+            .map_or_else(|e| format!("refused: {e}"), |_| "made".into())
+    );
     let left_open = kernel.open_insets.take();
     let refused = match first {
         // (#24729) An offset face whose trims cannot be implanted refuses the shape this
@@ -7044,7 +7054,15 @@ fn shell_with_rim_clearance(
         if tried == 0 {
             continue;
         }
-        match shell_of_cleared(kernel, &mut source, &mut cleared, options, faces, splits) {
+        eprintln!("   try again: {clearance:?}, turned {tried}");
+        let again = shell_of_cleared(kernel, &mut source, &mut cleared, options, faces, splits);
+        eprintln!(
+            "   -> {}",
+            again
+                .as_ref()
+                .map_or_else(|e| format!("refused: {e}"), |_| "made".into())
+        );
+        match again {
             // A ball whose rim another face breaks (at a block's corner) can close about its new
             // axis with a vertex off its faces: the first refusal says more than that body's.
             Ok(made) if fresh => {

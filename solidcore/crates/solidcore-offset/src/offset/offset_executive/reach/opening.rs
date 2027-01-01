@@ -276,7 +276,8 @@ fn holds(
                     _ => None,
                 };
                 if let (Some(beyond), Some([foot, end])) = (beyond, from_the_rim) {
-                    if goes_on_closed(k, b, beyond, face, inset)?
+                    if std::env::var_os("R46125").is_some()
+                        && goes_on_closed(k, b, beyond, face, inset)?
                         && parted_by_the_offset(b, section, foot, end, tolerance)?
                     {
                         k.whole_rims.note();
@@ -367,8 +368,9 @@ fn rim_pieces(
                 for f in edge::faces(b, x, None)? {
                     leads_on &= f == face
                         || walls.contains(&f)
-                        || one_surface(k, b, f, wall)?
-                        || goes_on_closed(k, b, f, face, inset)?;
+                        || (std::env::var_os("R46125").is_some()
+                            && (one_surface(k, b, f, wall)?
+                                || goes_on_closed(k, b, f, face, inset)?));
                 }
             }
             if !leads_on {
@@ -739,6 +741,17 @@ pub(in crate::offset) fn opening_crossing(
         }
         Strip::Near(_) | Strip::Cut => Held::No,
     };
+    let (s, z) = edge::start_end_vertices(b, e)?;
+    let mut at = String::new();
+    for v in [s, z].into_iter().flatten() {
+        let p = vertex::point(b, v)?;
+        at += &format!(
+            " ({:.1} deg, z {:.3})",
+            crate::math::det::atan2(p.y, p.x).to_degrees(),
+            p.z
+        );
+    }
+    eprintln!("    rim piece{at} of face {face:?}: reach {reach:.4} {held:?}");
     Ok(Some(Crossing { reach, held }))
 }
 
