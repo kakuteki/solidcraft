@@ -49439,7 +49439,8 @@ mod round_into_wall {
     }
 
     /// SolidCraft #46351: what stands below the edge beside an arm stops the round of 4, 3 wide to
-    /// the plate, where it stands. Each was cut through, with the edge beyond the arm.
+    /// the plate, where it stands. Each was cut through, with the edge beyond the arm. On the longer
+    /// step the round was refused.
     ///
     /// - The plate in front of the step only to x = 30: past it the round has its whole section,
     ///   `(1 - pi / 4) 4^2`.
@@ -49527,8 +49528,8 @@ mod round_into_wall {
     }
 
     /// Where the walls that the round comes past can't be given back as they stand, or the edge
-    /// beyond the arm is longer than what is, the round of 4 is refused. It took 117.61 or more, and
-    /// cut the pin loose.
+    /// beyond the arm is longer than what is, the round of 4 is refused. On the short step it took
+    /// 117.61, with the edge beyond the arm, and cut the pin loose. On the step 200 long it was refused.
     #[test]
     fn a_round_beside_an_arm_that_cannot_stop_on_what_stands_below_it_is_refused() {
         all_fixes();
