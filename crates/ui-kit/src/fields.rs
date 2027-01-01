@@ -3573,7 +3573,16 @@ fn step_whole(now: f64, lo: f64, hi: f64, delta: i64) -> Option<f64> {
 /// Three bounded numeric components sharing the available control-column width.
 /// Each field retains the standard parser, bevel and focus behaviour. Tokens:
 /// number_field typography/chrome and the enclosing row's spacing.
-pub fn vector3_field(ui: &mut Ui, values: &mut [f64; 3], range: std::ops::RangeInclusive<f64>, unit: LengthUnit) -> bool {
+pub fn vector3_field(ui: &mut Ui, values: &mut [f64; 3], range: std::ops::RangeInclusive<f64>, suffix: &str) -> bool {
+    vector3(ui, values, |ui, value| number_field(ui, value, range.clone(), 0.01, suffix))
+}
+
+/// [`vector3_field`] for lengths, as [`number_length_field`].
+pub fn vector3_length_field(ui: &mut Ui, values: &mut [f64; 3], range: std::ops::RangeInclusive<f64>, unit: LengthUnit) -> bool {
+    vector3(ui, values, |ui, value| number_length_field(ui, value, range.clone(), 0.01, unit))
+}
+
+fn vector3(ui: &mut Ui, values: &mut [f64; 3], field: impl Fn(&mut Ui, &mut f64) -> Response) -> bool {
     let mut changed = false;
     let label = super::layout::label(ui).to_owned();
     ui.columns(3, |columns| {
@@ -3582,7 +3591,7 @@ pub fn vector3_field(ui: &mut Ui, values: &mut [f64; 3], range: std::ops::RangeI
             ui.spacing_mut().text_edit_width = width;
             ui.spacing_mut().interact_size.x = width;
             ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
-            let response = number_length_field(ui, value, range.clone(), 0.01, unit);
+            let response = field(ui, value);
             solidcraft_ui_registry::publish_target(&format!("dialog:vector:{label}:{axis}"), response.rect);
             changed |= response.changed();
         }

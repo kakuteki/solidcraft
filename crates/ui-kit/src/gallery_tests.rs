@@ -365,7 +365,10 @@ pub const ELEMENTS: &[Element] = &[
         });
     }),
     element!("vector3_field", |ui, _| {
-        row(ui, "Origin", |ui| vector3_field(ui, &mut [0.0; 3], -1e6..=1e6, LengthUnit { name: "mm", decimals: 2 }));
+        row(ui, "Origin", |ui| vector3_field(ui, &mut [0.0; 3], -1e6..=1e6, " mm"));
+    }),
+    element!("vector3_length_field", |ui, _| {
+        row(ui, "Origin", |ui| vector3_length_field(ui, &mut [0.0; 3], -1e6..=1e6, LengthUnit { name: "in", decimals: 2 }));
     }),
     element!("pending_section", |ui, _| {
         pending_section(ui, "upcoming", "Textures", "Soon");

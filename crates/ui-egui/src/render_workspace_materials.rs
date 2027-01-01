@@ -629,7 +629,7 @@ pub(super) fn params(app: &SolveApp, params: &mut Value) -> Result<(), String> {
 /// A point or a direction in millimetres, shown and typed in the design's unit.
 fn vector(app: &SolveApp, ui: &mut egui::Ui, key: &str, values: &mut [f64; 3], range: std::ops::RangeInclusive<f64>) -> bool {
     let unit = crate::length_input::number_unit(app);
-    ui_kit::row(ui, app.tr_by_id(key), |ui| ui_kit::vector3_field(ui, values, range, unit))
+    ui_kit::row(ui, app.tr_by_id(key), |ui| ui_kit::vector3_length_field(ui, values, range, unit))
 }
 
 #[cfg(test)]
