@@ -278,6 +278,9 @@ pub struct OffsetExecutive {
 
     /// (not upstream, solidcraft#37182) Which gaps in the offset faces' loops are closed.
     pub(super) loop_gaps: super::step_gaps::LoopGaps,
+    /// (not upstream, solidcraft#46154) The ends curved steps were cut to, for the gaps they
+    /// leave in the faces beside them.
+    pub(super) slanted_ends: Vec<crate::nurbs::b_spline_curve::BSplineCurve>,
     offset_brep: Option<Brep>,
     closing_faces: Vec<FaceId>,
     pub(super) faceuse_to_faces: Relation<FaceuseId, FaceId>,
@@ -653,6 +656,7 @@ impl OffsetExecutive {
             shell_cavity: false,
 
             loop_gaps: super::step_gaps::LoopGaps::default(),
+            slanted_ends: Vec::new(),
             offset_brep: None,
             closing_faces: Vec::new(),
             faceuse_to_faces: Relation::default(),

@@ -54,6 +54,7 @@ mod periodic_boundary;
 pub mod reach;
 mod round_end;
 mod short_wall;
+mod slanted_step;
 mod spline_seams;
 mod spurs;
 mod step_gaps;
