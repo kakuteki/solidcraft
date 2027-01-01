@@ -23,7 +23,8 @@
 //!    along which solids only touch has nothing to take off: where they share it, it keeps all
 //!    its facets, and the mesh is not closed ([`touching_edges`]). Where they lie a hair apart,
 //!    step 1 would make them share it, so all but one of them are kept as they were given
-//!    ([`made_to_touch`]).
+//!    ([`made_to_touch`]). Round ones that touch along a line, nearly flat there, are parted or
+//!    joined as at any other edge: that moves them by less than their facets leave out.
 //! 4. Each hole, a loop of edges that only one facet has, is filled with new facets over the
 //!    rim's own corners. A loop of up to [`MOST_OPTIMAL`] edges gets the triangulation of least
 //!    bending: the one whose largest angle against its neighbours (the facets round the hole,
@@ -1002,16 +1003,16 @@ fn bend(a: Option<V3>, b: Option<V3>) -> f64 {
 }
 
 /// The facets on the edge from `a` to `b`, each given with a number, in the order they come going
-/// round it: their numbers, and whether each runs from `a` to `b`. Two that lie on one another and
-/// run opposite ways are left out: the wall where two solids stand face to face, with nothing
-/// between, or a fin. `None` where two that run the same way do, or a facet has no height over the
-/// edge. Facets lie on one another when their corners are nearer than two corners that are one
-/// ([`SAME_CORNER`]).
+/// round it: their numbers, whether each runs from `a` to `b`, and their angles round the edge
+/// (radians). Two that lie on one another and run opposite ways are left out: the wall where two
+/// solids stand face to face, with nothing between, or a fin. `None` where two that run the same
+/// way do, or a facet has no height over the edge. Facets lie on one another when their corners
+/// are nearer than two corners that are one ([`SAME_CORNER`]).
 fn round_edge(
     points: &[V3],
     (a, b): (u32, u32),
     facets: &[(usize, Tri)],
-) -> Option<Vec<(usize, bool)>> {
+) -> Option<Vec<(usize, bool, f64)>> {
     let at = |c: u32| points.get(c as usize).copied();
     let from = at(a)?;
     let axis = unit(sub(at(b)?, from))?;
@@ -1057,8 +1058,30 @@ fn round_edge(
         clear.pop();
         clear.remove(0);
     }
-    let left = clear.into_iter().map(|(_, _, number, way)| (number, way));
-    Some(left.collect())
+    let left = clear.into_iter();
+    Some(left.map(|(angle, _, n, way)| (n, way, angle)).collect())
+}
+
+/// Most that a round surface turns from one facet to the next (radians) for [`touch_in_a_line`]:
+/// a circle has twelve sides or more.
+const MOST_ROUND_TURN: f64 = 0.55;
+
+/// Whether two surfaces that each run on nearly flat touch along the edge that has the facets
+/// `round` ([`round_edge`]), as two cylinders side by side do, or two bores. One facet may be
+/// missing. Such an edge can lose two facets as any other does: one surface stays as it is, and
+/// the other is cut off by less than its facets already leave out of the round.
+fn touch_in_a_line(round: &[(usize, bool, f64)]) -> bool {
+    let flat = |x: &(usize, bool, f64), y: &(usize, bool, f64)| {
+        (y.2 - x.2).rem_euclid(std::f64::consts::TAU) >= std::f64::consts::PI - MOST_ROUND_TURN
+    };
+    match round {
+        [a, b, c, d] => (flat(a, b) && flat(c, d)) || (flat(b, c) && flat(d, a)),
+        [a, b, c] => match (flat(a, b), flat(b, c)) {
+            (true, true) => true,
+            (one, other) => (one || other) && flat(c, a),
+        },
+        _ => false,
+    }
 }
 
 /// The closed pieces of `members` (each by its facets, as indices into `tris`) to hold out of the
@@ -1067,8 +1090,9 @@ fn round_edge(
 /// the boundary of a solid; welded, the edge has four facets or more, which no longer say whose
 /// they are. Of the pieces at such an edge, the one of the most facets stays to be repaired with
 /// the rest; a piece that touches itself is held out. Solids that come to lie face to face are
-/// left to the weld, which makes one of them. `uses` counts the facets at each edge of the welded
-/// mesh, whose corners are at `points`.
+/// left to the weld, which makes one of them, and so are round ones that touch along a line
+/// ([`touch_in_a_line`]). `uses` counts the facets at each edge of the welded mesh, whose corners
+/// are at `points`.
 fn made_to_touch(
     points: &[V3],
     tris: &[Tri],
@@ -1096,7 +1120,9 @@ fn made_to_touch(
     }
     let mut held: BTreeSet<usize> = BTreeSet::new();
     for (edge, facets) in &at_edge {
-        if round_edge(points, *edge, facets).is_none_or(|round| round.len() < 4) {
+        if round_edge(points, *edge, facets)
+            .is_none_or(|round| round.len() < 4 || touch_in_a_line(&round))
+        {
             continue;
         }
         let here: BTreeSet<usize> = facets.iter().map(|(piece, _)| *piece).collect();
@@ -1129,8 +1155,12 @@ const MOST_HOLE: f64 = 0.25;
 /// the edge, an odd number is left and two run one way in a row; its other two sides are open
 /// edges.
 ///
+/// Edges like these can also go all round a part of a solid's boundary, a sheet of its own then
+/// that faces one way. It counts too, as no side of it is open.
+///
 /// A flap, a fin or a wall inside is no such sheet, and where solids run through each other, or
-/// stand face to face, the facets do not take turns.
+/// stand face to face, the facets do not take turns. Round solids that touch along a line are
+/// left to the repair ([`touch_in_a_line`]).
 fn touching_edges(points: &[V3], tris: &[Tri]) -> BTreeSet<(u32, u32)> {
     let uses = edge_uses(tris);
     if uses.values().all(|n| *n < 3) {
@@ -1157,45 +1187,60 @@ fn touching_edges(points: &[V3], tris: &[Tri]) -> BTreeSet<(u32, u32)> {
         .collect();
     let mut sheet = pieces_joining(tris, |side| uses.get(&side) == Some(&2));
     for (_, round) in &rounds {
-        if let [(x, true), (y, false)] | [(x, false), (y, true)] = round.as_slice() {
+        if let [(x, true, _), (y, false, _)] | [(x, false, _), (y, true, _)] = round.as_slice() {
             let (x, y) = (root(&mut sheet, *x), root(&mut sheet, *y));
             if let Some(slot) = sheet.get_mut(x) {
                 *slot = y;
             }
         }
     }
-    // Of each sheet, its facets' doubled areas added up, and the same with their directions, which
-    // over a closed surface add up to nothing.
-    let mut sheets: HashMap<usize, (f64, V3)> = HashMap::new();
-    for (i, t) in tris.iter().enumerate() {
-        let n = area_vector(points, t[0], t[1], t[2]);
-        let (area, facing) = sheets.entry(root(&mut sheet, i)).or_default();
-        *area += dot(n, n).sqrt();
-        *facing = [facing[0] + n[0], facing[1] + n[1], facing[2] + n[2]];
-    }
-    let mut bounds_a_solid = |facet: usize| {
-        sheets
-            .get(&root(&mut sheet, facet))
-            .is_some_and(|(area, facing)| dot(*facing, *facing).sqrt() <= MOST_HOLE * area)
-    };
     let facet_missing = |(a, b): (u32, u32)| match (open.get(&a), open.get(&b)) {
         (Some(from_a), Some(from_b)) => !from_a.is_disjoint(from_b),
         _ => false,
     };
-    let mut touching = BTreeSet::new();
-    for (edge, round) in rounds {
-        let next = round.iter().cycle().skip(1);
-        let in_a_row = round.iter().zip(next).filter(|(x, y)| x.1 == y.1).count();
-        let take_turns = match round.len() {
-            0..=2 => false,
-            n if n.is_multiple_of(2) => in_a_row == 0,
-            _ => in_a_row == 1 && facet_missing(edge),
-        };
-        if take_turns && round.iter().all(|(facet, _)| bounds_a_solid(*facet)) {
-            touching.insert(edge);
-        }
+    // The edges where the facets take turns, those with a round of two among them.
+    let in_turns: BTreeSet<_> = rounds
+        .iter()
+        .filter(|(edge, round)| {
+            let next = round.iter().cycle().skip(1);
+            match round.iter().zip(next).filter(|(x, y)| x.1 == y.1).count() {
+                0 => !round.is_empty(),
+                1 => round.len() > 2 && facet_missing(*edge),
+                _ => false,
+            }
+        })
+        .map(|(edge, _)| *edge)
+        .collect();
+    // Of each sheet, its facets' doubled areas added up, the same with their directions, which
+    // over a closed surface add up to nothing, and whether it is open at some edge.
+    let mut sheets: HashMap<usize, (f64, V3, bool)> = HashMap::new();
+    for (i, t) in tris.iter().enumerate() {
+        let n = area_vector(points, t[0], t[1], t[2]);
+        let (area, facing, is_open) = sheets.entry(root(&mut sheet, i)).or_default();
+        *area += dot(n, n).sqrt();
+        *facing = [facing[0] + n[0], facing[1] + n[1], facing[2] + n[2]];
+        *is_open |= sides(*t).into_iter().any(|(a, b)| {
+            let side = key(a, b);
+            uses.get(&side) != Some(&2) && !in_turns.contains(&side)
+        });
     }
-    touching
+    let mut bounds_a_solid = |facet: usize| {
+        sheets
+            .get(&root(&mut sheet, facet))
+            .is_some_and(|(area, facing, is_open)| {
+                !is_open || dot(*facing, *facing).sqrt() <= MOST_HOLE * area
+            })
+    };
+    rounds
+        .iter()
+        .filter(|(edge, round)| {
+            round.len() > 2
+                && in_turns.contains(edge)
+                && !touch_in_a_line(round)
+                && round.iter().all(|(facet, ..)| bounds_a_solid(*facet))
+        })
+        .map(|(edge, _)| *edge)
+        .collect()
 }
 
 /// Every edge of more than two facets but those in `touching` left with two: of the facets that
