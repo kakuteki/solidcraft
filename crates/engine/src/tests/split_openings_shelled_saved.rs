@@ -143,6 +143,31 @@ fn a_shell_open_at_one_half_of_a_dome_saved_by_0_79_0_gets_its_rim_back() {
     holds(&mut s, "rebuilt", &[("P", flat + PI * 4.0 * 12f64.sqrt(), 8)]);
 }
 
+/// #46154: `shell-dome-split-beside-its-axis-0.79.0.sc`, saved by SolidCraft 0.79.0, is a cylinder
+/// of radius 4 and height 10 with a half ball on top, the ball split upright at 45 degrees, 0.3
+/// beside the axis, and shelled 1 inward, open at the smaller part of it. 0.79.0 cut the rim flat
+/// at z = 10. The two volumes are integrated apart from the kernel (see solidcore's
+/// `a_dome_split_beside_its_axis_keeps_its_rim`).
+///
+/// The design opens as saved, the note names the part, and Undo shows it with its rim.
+#[test]
+fn a_shell_open_beside_the_axis_of_a_dome_saved_by_0_79_0_gets_its_rim_back() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/shell-dome-split-beside-its-axis-0.79.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    let (flat, kept) = (289.838_102, 308.249_268);
+    let got = volume(&mut s);
+    assert!(rel(got, flat) < 1e-6, "shown as saved: {got} against {flat}");
+    let said = s.settle_recheck(true).join(" ");
+    assert!(said.contains("P came out differently"), "{said}");
+    let got = volume(&mut s);
+    assert!(rel(got, flat) < 1e-6, "kept as saved: {got} against {flat}");
+    run(&mut s, "edit.undo", json!({}));
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+    let got = volume(&mut s);
+    assert!(rel(got, kept) < 1e-6, "rebuilt: {got} against {kept}");
+}
+
 /// #38184: `shell-loft-seam-at-start-refused-0.69.0.sc`, saved by SolidCraft 0.69.0, is a loft
 /// 7.4 high through two closed splines, shelled 1.56 inward and open at its top. A connector put
 /// the loft's seam at 5/6 of both splines, where 0.69.0 built the shell; it was then moved to

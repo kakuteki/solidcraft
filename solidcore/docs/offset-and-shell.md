@@ -1776,6 +1776,23 @@ joined, as the two on either side of the ball's own seam, are such sides to each
 mated over its own part of the rim. All of this too is asked for under `Kernel::whole_rims`, and a
 shell it gets refused is made again without.
 
+Beside an open face the shell steps up from the staying face's offset to the open face, and a third
+face's offset can end that step aslant: a dome split beside its axis and open on one side, where the
+side wall's offset crosses the step. There the step's two long edges end over different points of the
+input's edge. Ruled between them end to end, the step is another surface than the one square to both
+faces, and its end a straight line that leaves the third face's offset. Once every edge is mated and
+before the loop gaps are closed, such a step is ruled again over the whole of its longer edge, each
+point joined to its own point of the input's edge, and is cut where the third face's offset crosses
+it (`cut_slanted_steps`, `offset_executive/slanted_step.rs`). The gap that leaves in the third face's
+outline is closed along the same curve. A step whose straight end lies on the surface ruled so,
+within the gaps' tolerance, stays as it was: a plane's always does
+(`a_dome_split_beside_its_axis_keeps_its_rim`).
+
+A new edge that meets an edge of the open face is trimmed where their UV curves on that face cross.
+The open face's edge stays where it is, so where that crossing is within the edge but not on its own
+3D curve, the new edge is trimmed where the two curves cross in space
+(`crossings_on_the_open_edge`, `offset_geometry_creation.rs`).
+
 `shell_brep_simple` (`offset_executive/p2.rs`), the entry every caller's shell goes through, first
 turns the seam of each cone or cylinder face whose loops are a band and holes about its axis to
 the middle of the widest angle the holes leave free (`offset/shell_seams.rs`): the offset keeps

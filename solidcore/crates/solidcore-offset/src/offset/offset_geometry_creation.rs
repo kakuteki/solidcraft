@@ -8494,6 +8494,26 @@ impl OffsetGeometryCreation {
                             analytic_handles: [None, None],
                         },
                     )?;
+                    Self::probe_crossings(
+                        k, brep, executive, tan_eu, &uv_copy, ext_h, curve_3d, tan_uv, &sols2,
+                    )?;
+                    let sols2 = self.crossings_on_the_open_edge(
+                        k,
+                        brep,
+                        &*executive,
+                        tan_eu,
+                        &ivl,
+                        curve_3d,
+                        sols2,
+                    )?;
+                    for sol in sols2.as_slice() {
+                        let t = sol.start.param(0)?;
+                        let p = curve_of(brep, curve_3d)?.evaluate_point(k, t)?;
+                        eprintln!(
+                            "       kept {:?} {t:.9} at ({:.6} {:.6} {:.6})",
+                            sol.solution_type, p.x, p.y, p.z
+                        );
+                    }
 
                     // save solutions as possible trim Points
                     solutions.append(&sols2);
@@ -11140,6 +11160,203 @@ impl OffsetGeometryCreation {
                     off_adj_eus.push((off_adj_eu, Some(adj_eu)));
                     crossed.push((off_adj_eu, neighbour));
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Not upstream (solidcraft#46154): `crossings`, those of `curve_3d` and `neighbour` between
+    /// their UV curves on one face, with the ones that are not on `neighbour`'s edge in space
+    /// replaced by those that are. An open face of a shell stays where it is, and its edges with
+    /// it, so a new edge that meets one within its length ends on that edge's own curve. The
+    /// crossing of the UV curves can lie off it: in a dome of radius 4 split 0.5 from its axis, by
+    /// 0.03 to 0.1 at a wall of 0.5, and its rim was then left flat.
+    ///
+    /// `own_uv` is the interval of the neighbour's own UV curve, which the crossings' second
+    /// parameters are on: past it the curve is an extension, whose crossings are no claim about
+    /// the edge. Where one crossing within it is on the edge, the others within it go; where none
+    /// is, the crossings in space take their place. Where there are none of those, or no crossing
+    /// was off the edge, all stay as they are, as they do beside every other face.
+    ///
+    /// # Errors
+    ///
+    /// Those of the topology queries, the evaluations, the drops and the intersection.
+    fn crossings_on_the_open_edge<O: ClassObject + SolutionObject>(
+        &self,
+        k: &Kernel,
+        brep: &impl OffsetBrep<O>,
+        executive: &impl OffsetExecutive<O>,
+        neighbour: O,
+        own_uv: &Extent1d,
+        curve_3d: O,
+        mut crossings: SolutionArray<O>,
+    ) -> Result<SolutionArray<O>> {
+        let open = brep
+            .edgeuse_face(neighbour)?
+            .is_some_and(|face| executive.shell_faces().contains(&face));
+        let ranges = (crossings.as_slice().iter())
+            .any(|crossing| crossing.solution_type == SolutionType::RangeOfValues);
+        if !open || ranges || executive.is_local_operation() {
+            return Ok(crossings);
+        }
+        let Some(edge) = brep.edgeuse_edge(neighbour)? else {
+            return Ok(crossings);
+        };
+        let Some(own_h) = brep.edge_curve(edge)? else {
+            return Ok(crossings);
+        };
+        let over = brep.edge_interval(edge)?;
+        let (curve, own) = (curve_of(brep, curve_3d)?, curve_of(brep, own_h)?);
+        let tol = max2(brep.edge_tolerance(edge)?, 10.0 * self.this_approx_tol_3d);
+        let mut on_edge = false;
+        let mut off_edge = Vec::new();
+        for (ix, crossing) in crossings.as_slice().iter().enumerate() {
+            if !own_uv.contains_value(crossing.start.param(1)?, EFF_ZERO_PARAM) {
+                continue;
+            }
+            let at = curve.evaluate_point(k, crossing.start.param(0)?)?;
+            let foot = own.drop_point(k, &over, at, None, tol, None, SolverOperation::Minimize);
+            let Some(foot) = ignore_soft(foot)? else {
+                continue;
+            };
+            if foot.success && foot.distance <= tol {
+                on_edge = true;
+            } else {
+                off_edge.push(ix);
+            }
+        }
+        if off_edge.is_empty() {
+            return Ok(crossings);
+        }
+        let mut in_space = SolutionArray::new();
+        if !on_edge {
+            let options = CurveIntersectOptions {
+                skip_global_coincidence_check: false,
+                handles: [Some(curve_3d), Some(own_h)],
+                analytic_handles: [None, None],
+            };
+            let ivl = curve.natural_interval();
+            let met: Option<SolutionArray<O>> =
+                ignore_soft(curve.global_curve_intersect(k, &ivl, own, &over, tol, &options))?;
+            let met = met.unwrap_or_default();
+            for crossing in met.as_slice() {
+                if crossing.solution_type == SolutionType::SingleValue {
+                    in_space.add(crossing);
+                }
+            }
+            if in_space.is_empty() {
+                return Ok(crossings);
+            }
+        }
+        for ix in off_edge.into_iter().rev() {
+            crossings.remove_at(ix, 1);
+        }
+        crossings.append(&in_space);
+        Ok(crossings)
+    }
+
+    /// What the crossings of a new edge with an open face's edge are made from: how far each UV
+    /// curve, lifted on the face's surface and on its extension, is from its curve in space at the
+    /// same parameter and at all, and where each crossing lies.
+    #[allow(clippy::too_many_arguments)]
+    fn probe_crossings<O: ClassObject + SolutionObject>(
+        k: &Kernel,
+        brep: &mut impl OffsetBrep<O>,
+        executive: &mut impl OffsetExecutive<O>,
+        neighbour: O,
+        own_uv: &Curve,
+        extended_uv: O,
+        curve_3d: O,
+        tan_uv: O,
+        crossings: &SolutionArray<O>,
+    ) -> Result<()> {
+        let Some(face) = brep.edgeuse_face(neighbour)? else {
+            return Ok(());
+        };
+        if !executive.shell_faces().contains(&face) {
+            return Ok(());
+        }
+        let Some(edge) = brep.edgeuse_edge(neighbour)? else {
+            return Ok(());
+        };
+        let (Some(own_h), Some(base_h)) = (brep.edge_curve(edge)?, brep.face_surface(face)?) else {
+            return Ok(());
+        };
+        let over = brep.edge_interval(edge)?;
+        let mut offset_h = None;
+        if let Some(offset) = executive.offset_edgeuse(neighbour) {
+            if let Some(face) = brep.edgeuse_face(offset)? {
+                offset_h = brep.face_surface(face)?;
+            }
+        }
+        let mut surfaces = vec![("input", base_h)];
+        if let Some(h) = offset_h {
+            surfaces.push(("result", h));
+            let (h, _) = executive.get_create_extended_surface(k, brep, h)?;
+            surfaces.push(("extended", h));
+        }
+        let own = curve_of(brep, own_h)?;
+        let rim = curve_of(brep, curve_3d)?;
+        let rim_uv = curve_of(brep, tan_uv)?;
+        let own_ivl = own_uv.natural_interval();
+        let rim_ivl = rim_uv.natural_interval();
+        eprintln!(
+            "     crossings with an open face's edge: edge over {:.6} to {:.6}, its UV curve {:.6} to {:.6}, tolerance {:.7}; rim {:.6} to {:.6}, its UV curve {:.6} to {:.6}",
+            over.min(), over.max(), own_ivl.min(), own_ivl.max(), brep.edge_tolerance(edge)?,
+            rim.natural_interval().min(), rim.natural_interval().max(), rim_ivl.min(), rim_ivl.max()
+        );
+        for &(name, h) in &surfaces {
+            eprintln!(
+                "       the {name} surface: {:?}",
+                surface_of(brep, h)?.natural_uv_domain_with_nurb(k)?
+            );
+        }
+        let extended = curve_of(brep, extended_uv)?;
+        for (what, uv, curve, ivl) in [
+            ("own UV", own_uv, own, own_ivl),
+            ("own UV made longer", extended, own, own_ivl),
+            ("rim UV", rim_uv, rim, rim_ivl),
+        ] {
+            for &(name, h) in &surfaces {
+                let surface = surface_of(brep, h)?;
+                let mut line = String::new();
+                for i in 0..=8 {
+                    let t = ivl.evaluate(f64::from(i) / 8.0);
+                    let at = uv.evaluate_point(k, t)?;
+                    let p = surface.evaluate_point(k, Point2::new(at.x, at.y))?;
+                    let same = distance(curve.evaluate_point(k, t)?, p);
+                    let foot = curve.drop_point(
+                        k,
+                        &curve.natural_interval(),
+                        p,
+                        None,
+                        1.0e-3,
+                        None,
+                        SolverOperation::Minimize,
+                    )?;
+                    line += &format!(" {same:.6}/{:.6}", foot.distance);
+                }
+                eprintln!(
+                    "       {what} on the {name} surface, off at the same parameter/at all:{line}"
+                );
+            }
+        }
+        for sol in crossings.as_slice() {
+            let (t, s) = (sol.start.param(0)?, sol.start.param(1)?);
+            let p = rim.evaluate_point(k, t)?;
+            let foot =
+                own.drop_point(k, &over, p, None, 1.0e-3, None, SolverOperation::Minimize)?;
+            eprintln!(
+                "       UV crossing {:?} rim {t:.9} own {s:.9}: rim there ({:.6} {:.6} {:.6}), {:.7} off the edge at {:.9}",
+                sol.solution_type, p.x, p.y, p.z, foot.distance, foot.parameter
+            );
+            let at = rim_uv.evaluate_point(k, t)?;
+            for &(name, h) in &surfaces {
+                let q = surface_of(brep, h)?.evaluate_point(k, Point2::new(at.x, at.y))?;
+                eprintln!(
+                    "         uv ({:.9} {:.9}) on the {name} surface ({:.6} {:.6} {:.6})",
+                    at.x, at.y, q.x, q.y, q.z
+                );
             }
         }
         Ok(())
