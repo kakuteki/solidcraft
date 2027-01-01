@@ -4915,6 +4915,222 @@ fn a_blend_a_little_past_a_chamfer_s_corner_builds_on_a_body_known_coarsely() {
     blended_past_the_flat(coarse, Blend::Round, &past);
 }
 
+/// A blend of a prism's top edge from the outline's corner `.0` on: a fillet of the radius `.2`, or
+/// a chamfer `.2` wide on the top and `.3` down the wall.
+type TopBlend = (usize, Blend, f64, f64);
+
+/// A prism to blend: its name, its outline (convex, anticlockwise), its height and its blends in
+/// order. The outline's last three sides are not blended.
+type Blended<'a> = (&'a str, Vec<[f64; 2]>, f64, Vec<TopBlend>);
+
+/// What `blends` take off the prism over `at` (convex, anticlockwise), each running on past the
+/// corners at its edge's ends until it leaves the part. At the depth `v` under the top a blend takes
+/// a strip along its edge: `a (1 - v / b)` wide for a chamfer, `r - sqrt(r^2 - (r - v)^2)` for a
+/// fillet. The area the strips take together is integrated over `v` by Simpson's rule, from one
+/// depth where a blend ends to the next, with `v = lo + (hi - lo) s^2`: a fillet's strip starts
+/// with a root.
+fn top_blends_take(at: &[[f64; 2]], blends: &[TopBlend]) -> f64 {
+    let n = at.len();
+    let area = |ring: &[[f64; 2]]| -> f64 {
+        (0..ring.len())
+            .map(|i| {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                0.5 * (a[0] * b[1] - a[1] * b[0])
+            })
+            .sum()
+    };
+    let taken_at = |v: f64| -> f64 {
+        let mut ring = at.to_vec();
+        for &(i, kind, a, b) in blends.iter().filter(|blend| v < blend.3) {
+            let wide = if kind == Blend::Chamfer {
+                a * (1.0 - v / b)
+            } else {
+                a - det::sqrt(a * a - (a - v) * (a - v))
+            };
+            let (p, q) = (at[i], at[(i + 1) % n]);
+            let along = [q[0] - p[0], q[1] - p[1]];
+            let step = wide / det::sqrt(along[0] * along[0] + along[1] * along[1]);
+            let inside = |c: [f64; 2]| [c[0] - step * along[1], c[1] + step * along[0]];
+            ring = left_of(&ring, inside(p), inside(q));
+        }
+        area(at) - area(&ring)
+    };
+    let mut ends: Vec<f64> = blends.iter().map(|blend| blend.3).collect();
+    ends.sort_by(f64::total_cmp);
+    ends.dedup();
+    let (mut lo, mut taken) = (0.0, 0.0);
+    for hi in ends {
+        let slice = |s: f64| 2.0 * s * (hi - lo) * taken_at(lo + (hi - lo) * s * s);
+        let h = 1.0 / 400.0;
+        for i in 0..400 {
+            let s = f64::from(i) * h;
+            taken += h / 6.0 * (slice(s) + 4.0 * slice(s + 0.5 * h) + slice(s + h));
+        }
+        lo = hi;
+    }
+    taken
+}
+
+/// An outline that starts with the side from (0, 0) to (`sides[0]`, 0) and turns by `turn` degrees
+/// into each of the other `sides`; it is closed 29 behind the last one's end.
+fn slight_corners(turn: f64, sides: &[f64]) -> Vec<[f64; 2]> {
+    let (mut at, mut angle) = (vec![[0.0, 0.0]], 0.0_f64);
+    let mut p = [0.0, 0.0];
+    for side in sides {
+        p = [
+            p[0] + side * det::cos(angle.to_radians()),
+            p[1] + side * det::sin(angle.to_radians()),
+        ];
+        at.push(p);
+        angle += turn;
+    }
+    at.extend([[p[0], p[1] + 29.0], [0.0, p[1] + 29.0]]);
+    at
+}
+
+/// Blends the top edges of each part one after another and checks the part after each blend: what
+/// is gone is what [`top_blends_take`] says, and there is one face more for each blend.
+fn blended_past_slight_corners(parts: &[Blended<'_>]) {
+    all_fixes();
+    let mut wrong = Vec::new();
+    for (name, at, h, blends) in parts {
+        let b = prism(at, *h);
+        let before = b.volume(1e-12).unwrap();
+        let last = (at.len() - 4) as f64;
+        for (i, &(side, kind, d, down)) in blends.iter().enumerate() {
+            let (p, q) = (at[side], at[side + 1]);
+            // on the part of the side that the blends beside it leave
+            let t = 0.3 + 0.5 * side as f64 / last;
+            let on = [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), *h];
+            let edge = edge_at(&b, on);
+            let made = if d == down {
+                blend(&b, kind, &[edge], &[d], &[], Corners::Filled).map(|_| ())
+            } else {
+                let down = ChamferSecond::Distance(down);
+                chamfer_sides_facing(&b, &[edge], d, down, [0.0, 0.0, 1.0])
+            };
+            let step = i + 1;
+            if let Err(e) = made {
+                wrong.push(format!("{name}, blend {step}: refused, {e:?}"));
+                break;
+            }
+            assert!(b.check(CheckLevel::All).unwrap().is_valid(), "{name}");
+            let taken = before - b.volume(1e-12).unwrap();
+            let want = top_blends_take(at, &blends[..step]);
+            let (faces, all) = (b.counts().unwrap()[0], at.len() + 2 + step);
+            if (taken - want).abs() > 1e-6 || faces != all {
+                wrong.push(format!(
+                    "{name}, blend {step}: takes {taken}, by hand {want}; {faces} faces, not {all}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// SolidCraft #46241: the picked edge ends on the face of an earlier chamfer `a` wide on the top and
+/// `b` down the wall, and only the crease between that face and the wall goes on from there. At a
+/// corner that turns by `c` it bends away from the edge by `atan(b sin(c) / a)`. Where that is less
+/// than 10 degrees, a second blend stopped square to its edge there, with a face too many, and took
+/// too little. Here the second blend is no larger than `b`: it ends on the earlier chamfer.
+#[test]
+fn a_blend_ends_on_an_earlier_chamfer_as_large_at_a_slight_corner() {
+    let (c, f) = (Blend::Chamfer, Blend::Round);
+    let at = |turn: f64| slight_corners(turn, &[33.0, 21.0]);
+    let small = (0, c, 1.3, 1.3);
+    let large = (1, c, 2.34, 2.34);
+    let flat = (0, c, 3.0, 1.0);
+    blended_past_slight_corners(&[
+        ("as large", at(10.0), 15.0, vec![small, (1, c, 1.3, 1.3)]),
+        ("smaller", at(10.0), 15.0, vec![large, small]),
+        ("a fillet", at(10.0), 15.0, vec![large, (0, f, 1.3, 1.3)]),
+        (
+            "two distances",
+            at(15.0),
+            15.0,
+            vec![flat, (1, c, 0.8, 0.8)],
+        ),
+        ("10.5 degrees", at(10.5), 15.0, vec![large, small]),
+    ]);
+}
+
+/// SolidCraft #46241: the same, with a second blend that goes farther down the wall than the earlier
+/// chamfer. The crease ends before the blend's rail meets it: the blend runs on over the chamfer and
+/// out through the wall beyond the corner. The first two parts are the issue's, with its corner as
+/// written, a hair under 10 degrees, and rounded up.
+#[test]
+fn a_blend_runs_on_over_a_smaller_earlier_chamfer_at_a_slight_corner() {
+    let (c, f) = (Blend::Chamfer, Blend::Round);
+    let at = |turn: f64| slight_corners(turn, &[33.0, 21.0]);
+    let issue = |rise: f64| {
+        vec![
+            [0.0, 0.0],
+            [22.4352, 0.0],
+            [37.392, rise],
+            [37.392, rise + 23.194],
+            [0.0, rise + 23.194],
+        ]
+    };
+    let two = |a: f64, b: f64| vec![(0, c, a, a), (1, c, b, b)];
+    let flat = |kind: Blend| vec![(0, c, 3.0, 1.0), (1, kind, 2.0, 2.0)];
+    let mut parts = vec![
+        ("issue", issue(2.637_287), 18.265, two(1.213, 2.183)),
+        ("rounded up", issue(2.637_288), 18.265, two(1.213, 2.183)),
+        ("10 degrees", at(10.0), 15.0, two(1.3, 2.34)),
+        ("10 degrees, 1.9", at(10.0), 15.0, two(1.3, 1.9)),
+        ("10.15 degrees", at(10.15), 15.0, two(1.3, 2.34)),
+        ("10.16 degrees", at(10.16), 15.0, two(1.3, 2.34)),
+        ("12 degrees", at(12.0), 15.0, two(1.3, 2.34)),
+        ("3 x 1, 12 degrees", at(12.0), 15.0, flat(c)),
+        ("3 x 1, 20 degrees", at(20.0), 15.0, flat(c)),
+        ("3 x 1, 31.5 degrees", at(31.5), 15.0, flat(c)),
+        ("3 x 1, 32.5 degrees", at(32.5), 15.0, flat(c)),
+        ("3 x 1, then a fillet", at(15.0), 15.0, flat(f)),
+    ];
+    let fillet = vec![(0, c, 1.3, 1.3), (1, f, 2.34, 2.34)];
+    parts.push(("a fillet", at(10.0), 15.0, fillet));
+    // both ends of the last edge lie on a chamfer, and the other way round
+    let three = slight_corners(10.0, &[25.0, 30.0, 25.0]);
+    let middle = vec![(0, c, 1.3, 1.3), (2, c, 1.3, 1.3), (1, c, 2.0, 2.0)];
+    let in_turn = vec![(0, c, 1.3, 1.3), (1, c, 1.6, 1.6), (2, c, 2.0, 2.0)];
+    parts.push(("the middle one last", three.clone(), 15.0, middle));
+    parts.push(("three in turn", three, 15.0, in_turn));
+    blended_past_slight_corners(&parts);
+}
+
+/// SolidCraft #46241: at a corner of less than 10 degrees the first blend stopped square to its edge
+/// too, and the second was refused. Each runs on past the corner, in either order.
+#[test]
+fn blends_one_after_another_run_on_past_a_corner_of_less_than_ten_degrees() {
+    let (c, f) = (Blend::Chamfer, Blend::Round);
+    let at = |turn: f64| slight_corners(turn, &[33.0, 60.0]);
+    let two = |a: f64, b: f64| vec![(0, c, a, a), (1, c, b, b)];
+    blended_past_slight_corners(&[
+        ("9 degrees", at(9.0), 15.0, two(1.3, 2.34)),
+        ("8 degrees", at(8.0), 15.0, two(1.3, 2.34)),
+        ("6 degrees", at(6.0), 15.0, two(1.3, 2.34)),
+        ("6 degrees, 2.34 first", at(6.0), 15.0, two(2.34, 1.3)),
+        (
+            "8 degrees, then a fillet",
+            at(8.0),
+            15.0,
+            vec![(0, c, 1.3, 1.3), (1, f, 2.34, 2.34)],
+        ),
+        (
+            "8 degrees, a fillet first",
+            at(8.0),
+            15.0,
+            vec![(0, f, 1.3, 1.3), (1, c, 2.34, 2.34)],
+        ),
+        (
+            "8 degrees, two fillets",
+            at(8.0),
+            15.0,
+            vec![(0, f, 1.3, 1.3), (1, f, 2.34, 2.34)],
+        ),
+    ]);
+}
+
 /// An L-shaped block 21 long: a floor 27 wide in front of a wall 5 thick and 11 high (y), with
 /// the blocks `tabs` (each by two corners) joined to it, its inside edge along z through the
 /// origin chamfered by `distance`: the volume added.
