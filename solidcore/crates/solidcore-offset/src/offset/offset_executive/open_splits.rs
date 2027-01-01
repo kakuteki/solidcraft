@@ -182,7 +182,8 @@ pub(super) fn join(
 /// Those of the tangency test, of `source`'s faces and of copying it; a cancellation, or an
 /// unported step, of a turn, whose other failures leave the face as it was.
 pub(super) fn place(k: &mut Kernel, source: &mut Brep, open: &[FaceId], wall: f64) -> Result<bool> {
-    if !k.split_rims.taken() || !any_sphere(source, open)? {
+    let mode = std::env::var("SC_RIM").unwrap_or_default();
+    if mode == "none" || !k.split_rims.taken() || !any_sphere(source, open)? {
         return Ok(false);
     }
     let tangency = OffsetGeometryCreation::default_tangency_tol_radians().to_degrees();
@@ -220,6 +221,9 @@ pub(super) fn place(k: &mut Kernel, source: &mut Brep, open: &[FaceId], wall: f6
             // (a shell refused for the turns below is made again without them)
             k.split_rims.meet();
             for piece in pieces_of(k, source, at.open)? {
+                if mode == "open" && piece != at.open {
+                    continue;
+                }
                 if let Some(placed) = sphere_about(k, source, piece, axis)? {
                     turns.insert(piece, placed);
                 }
@@ -228,7 +232,9 @@ pub(super) fn place(k: &mut Kernel, source: &mut Brep, open: &[FaceId], wall: f6
     }
     let mut any = false;
     for (face, placed) in turns {
-        any |= turn_on_copy(k, source, face, placed)?.is_none();
+        let failed = turn_on_copy(k, source, face, placed)?;
+        crate::kernel::rim_trace(&format!("    place {face:?}: {failed:?}"));
+        any |= failed.is_none();
     }
     Ok(any)
 }

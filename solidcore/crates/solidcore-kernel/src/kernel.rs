@@ -2027,7 +2027,22 @@ pub struct SplitRims {
     kept: Cell<bool>,
 }
 
+/// A line of the trial's trace, to the file named by SC_RIM_TRACE.
+pub fn rim_trace(line: &str) {
+    use std::io::Write;
+    if let Some(path) = std::env::var_os("SC_RIM_TRACE") {
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{}", line.chars().take(300).collect::<String>());
+        }
+    }
+}
+
 impl SplitRims {
+    /// The flags, for the trial's trace.
+    pub fn flags(&self) -> String {
+        format!("taken {} met {} kept {}", self.taken.get(), self.met.get(), self.kept.get())
+    }
+
     /// Whether such splits are taken for ends of a rim.
     #[must_use]
     pub fn taken(&self) -> bool {

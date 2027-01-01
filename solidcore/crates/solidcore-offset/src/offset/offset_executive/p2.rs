@@ -6852,6 +6852,7 @@ fn taking_rims_whole(
     let before = kernel.split_rims.take(true);
     let first = taking_closed_rims_whole(kernel, &make);
     let met = kernel.split_rims.take(false);
+    crate::kernel::rim_trace(&format!("  rims: first {:?} met {met}", first.as_ref().map(|_| ())));
     let (made, met) = match first {
         Err(e) if met && !e.is_cancelled() => (taking_closed_rims_whole(kernel, &make), false),
         made => (made, met),
@@ -6934,6 +6935,7 @@ fn shell_trying_clearances(
         }
         Err(e) if !e.is_unported_or_cancelled() => e,
         Ok(made) if left_open && fails_the_check(kernel, original, &made.shell)? => {
+            crate::kernel::rim_trace("    (fails the check, left open)");
             return match shell_with_rim_clearance(kernel, original, options, faces, splits) {
                 Ok(Ok(again)) if !fails_the_check(kernel, original, &again.shell)? => Ok(again),
                 Err(e) if e.is_cancelled() => Err(e),
@@ -7106,7 +7108,8 @@ fn shell_of_cleared(
         merge_identities: Some(&attributes::SimpleIdentities),
     };
     let selections: Vec<Option<FaceKey>> = faces.iter().map(|&f| Some((source_id, f))).collect();
-    let (mut shell, sharp_inside) = api_shell_brep_full_as(
+    let began = std::time::Instant::now();
+    let made = api_shell_brep_full_as(
         kernel,
         Some(BrepRef {
             brep: source,
@@ -7121,7 +7124,16 @@ fn shell_of_cleared(
         },
         &mut notifications,
         splits,
-    )?;
+    );
+    crate::kernel::rim_trace(&format!(
+        "    try {splits:?}, features {} pole {}: {:?}, {}, {:.2} s",
+        cleared.features,
+        cleared.pole_on_rim,
+        made.as_ref().map(|_| ()),
+        kernel.split_rims.flags(),
+        began.elapsed().as_secs_f64()
+    ));
+    let (mut shell, sharp_inside) = made?;
     if kernel.split_rims.given_up() {
         let what = crate::error::offset::Unsoundness::NotManifoldSolid;
         return Err(Failure::new(OP_SHELL, OffsetFailure::Unsound { what }).into_error());

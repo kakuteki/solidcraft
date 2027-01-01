@@ -1047,6 +1047,7 @@ pub fn settling_split_rims<T>(mut attempt: impl FnMut() -> T, stands: impl Fn(&T
         (answer, SPLIT_RIMS.with(Cell::get).1)
     };
     let (first, met) = taking(true);
+    solidcore::kernel::rim_trace(&format!("shell: met {met} stands {}", stands(&first)));
     if !met || stands(&first) {
         return first;
     }
