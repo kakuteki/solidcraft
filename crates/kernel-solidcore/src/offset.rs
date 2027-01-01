@@ -33,8 +33,7 @@ pub(crate) fn record_face_sense(b: &Brep, face: usize) -> Option<bool> {
 pub use solidcraft_kernel_api::brep_values::face_edges;
 
 /// The chosen faces and every face on the same surface joined to them (the halves of a hole's
-/// wall, the pieces a slot and its seam leave of a round), as face indices. Pieces of a face split
-/// on purpose (Split Face) stay apart.
+/// wall), as face indices. Pieces of a face split on purpose (Split Face) stay apart.
 pub fn with_same_surface(b: &Body, chosen: &[usize]) -> Vec<usize> {
     if b.is_mesh() {
         return chosen.to_vec();
@@ -101,26 +100,6 @@ pub fn with_same_surface(b: &Body, chosen: &[usize]) -> Vec<usize> {
             }
         }
     };
-    // Two pieces of one surface kept by its definition or as a spline (a fillet's round, the side
-    // of an extruded ellipse): the very same surface, used on the same side.
-    let one_surface = |i: usize, j: usize| -> bool {
-        let same = match b.held_body() {
-            Some(_) => matches!((b.face_exact(i), b.face_exact(j)), (Some(x), Some(y)) if x.surface == y.surface),
-            None => matches!((b.record().faces.get(i), b.record().faces.get(j)), (Some(x), Some(y)) if x.surface == y.surface),
-        };
-        same && b.face_sense(i).is_some_and(|side| b.face_sense(j) == Some(side))
-    };
-    let on_split_line = |e: u32| !keep.is_empty() && crate::heal::on_split_line(&points(e), keep);
-    // A split that runs along the seam of a face makes no edge there, so no line says that it did
-    // (#45901). The line where it leaves the face on the other side does: a plane's two lines lie
-    // in that plane. Points on one line, which have no plane of their own, count as in one.
-    let in_plane_of_split_line = |e: u32| {
-        let seam = points(e);
-        keep.iter().any(|line| {
-            let both: Vec<[f64; 3]> = seam.iter().chain(line).map(|&p| p.into()).collect();
-            !matches!(solidcore_ops::datum::plane_nearest_points(&both), Ok((_, _, farthest)) if farthest > tol)
-        })
-    };
     let mut out: Vec<usize> = chosen.to_vec();
     let mut grew = true;
     while grew {
@@ -130,11 +109,10 @@ pub fn with_same_surface(b: &Body, chosen: &[usize]) -> Vec<usize> {
                 continue;
             }
             let mine = edges.get(i).map(Vec::as_slice).unwrap_or(&[]);
-            let joins = out.iter().any(|&j| {
-                let shared: Vec<u32> = edges.get(j).into_iter().flatten().copied().filter(|e| mine.binary_search(e).is_ok()).collect();
-                // Pieces that meet along a split line too were cut apart, whatever their other edge.
-                shared.iter().any(|&e| !on_split_line(e))
-                    && (same_pair(i, j) || one_surface(i, j) && !shared.iter().any(|&e| on_split_line(e) || in_plane_of_split_line(e)))
+            let joins = out.iter().any(|j| {
+                edges.get(*j).is_some_and(|theirs| {
+                    theirs.iter().any(|e| mine.binary_search(e).is_ok() && (keep.is_empty() || !crate::heal::on_split_line(&points(*e), keep)))
+                }) && same_pair(i, *j)
             });
             if joins {
                 out.push(i);
