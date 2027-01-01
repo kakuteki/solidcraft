@@ -1253,12 +1253,7 @@ pub(crate) fn commands_for(app: &SolveApp, d: &Dialog, preview: bool) -> Result<
                 } else if let Some(obj) = cmd_params.as_object_mut() {
                     // MoveKeys uses #[schemars(deny_unknown_fields)]: never forward solid.move-only keys
                     // ("about", "bodies", "occurrences", "copy").
-                    for k in ["translate", "origin"] {
-                        if let Some(v) = p.get(k) {
-                            obj.insert(k.to_string(), with_units(app, v)?);
-                        }
-                    }
-                    for k in ["axis", "angle"] {
+                    for k in ["translate", "origin", "axis", "angle"] {
                         if let Some(v) = p.get(k) {
                             obj.insert(k.to_string(), v.clone());
                         }
@@ -1282,22 +1277,6 @@ pub(crate) fn commands_for(app: &SolveApp, d: &Dialog, preview: bool) -> Result<
         out.push(("solid.move".to_string(), p));
     }
     Ok(out)
-}
-
-/// The lengths of `point` with the design's unit written in: `occurrence.move` reads a formula's
-/// bare numbers in mm, and typed here they are in the design's unit.
-fn with_units(app: &SolveApp, point: &Value) -> Result<Value, String> {
-    let Some(lengths) = point.as_array() else { return Ok(point.clone()) };
-    lengths
-        .iter()
-        .map(|length| {
-            let Some(text) = length.as_str().filter(|text| !solidcraft_engine::doc::expr::is_literal(text)) else { return Ok(length.clone()) };
-            app.session.typed_length_text(text).map(Value::String).ok_or_else(|| {
-                let unit = crate::length_input::unit(&app.session.doc);
-                format!("write the unit of each length in `{text}`, as in `1 {unit}`")
-            })
-        })
-        .collect()
 }
 
 /// Whether the occurrence `id` is grounded.
