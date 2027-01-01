@@ -3145,9 +3145,6 @@ impl OffsetExecutive {
             let status = self.squeeze_untrimmed_ends(kernel, original, &mut offset, notifications);
             self.set_offset_brep(offset);
             status?;
-            // (not upstream, solidcraft#46154) a curved step up to an open face that another
-            // face's offset cuts aslant, cut along that offset
-            self.cut_slanted_steps(kernel, original, notifications)?;
             let gap_ends = self.close_loop_gaps(kernel, original, notifications)?;
 
             // Not upstream (WR-531; the fork's tangency-labs/smlib@d5dadaa): a vertex where

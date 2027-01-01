@@ -104,7 +104,7 @@ const CHORD_BOUND_FLOOR: f64 = 1.0e-2;
 /// the larger of the two edges' tolerances and the approximation tolerance
 /// ([`OffsetExecutive::close_gaps_of_faces`]). Under [`LoopGaps::PastTolerance`] the two are
 /// equal, and what is made to this fraction is ten times closer than the edges.
-pub(super) const EDGE_OF_GAP_TOL: f64 = 0.1;
+const EDGE_OF_GAP_TOL: f64 = 0.1;
 
 fn null(reason: &'static str) -> SolidError {
     SolidError::invalid_input(OP, reason)
@@ -147,7 +147,7 @@ fn point_at(k: &Kernel, b: &mut Brep, u: EdgeuseId, t: f64) -> Result<Point3> {
 
 /// The parameter and value of the first solution of `pCurve->GlobalPointSolve(ivl,
 /// SM_SO_MINIMIZE, point, tol, NULL, NULL, SM_SR_SINGLE, ..)`.
-pub(super) fn closest_on(
+fn closest_on(
     k: &Kernel,
     curve: &BSplineCurve,
     ivl: &Extent1d,
@@ -1349,12 +1349,6 @@ impl OffsetExecutive {
                 Err(e) if straight && !e.is_cancelled() && !e.is_defect() => None,
                 made => made?,
             }
-        };
-        // (solidcraft#46154) the end a curved step there was cut to: this face's own section by
-        // it, which neither the straight segment nor another offset face gives
-        let section = match self.slanted_end([vertex_point, gap_end], tol)? {
-            Some(end) => Some(end),
-            None => section,
         };
         let (mut segment, bridge) = 'bridge: {
             match section {
@@ -3373,7 +3367,7 @@ fn straight_edge_ends(
 /// # Errors
 ///
 /// Those of the probes' solves; the bound's unported and cancelled statuses.
-pub(super) fn chord_on_surface(
+fn chord_on_surface(
     kernel: &Kernel,
     ext: &Surface,
     ext_domain: &Extent2d,
@@ -3416,7 +3410,7 @@ pub(super) fn chord_on_surface(
 /// # Errors
 ///
 /// Those of the evaluations and the solves.
-pub(super) fn farthest_quarter(
+fn farthest_quarter(
     kernel: &Kernel,
     ext: &Surface,
     ext_domain: &Extent2d,
