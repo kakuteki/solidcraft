@@ -948,10 +948,7 @@ fn volumes_differ(x: f64, y: f64) -> bool {
 /// The volume or area a body had `saved` and has `rebuilt`, in `unit`: with three decimals, or as many
 /// as it takes to tell the two apart (#46203). Less than a billionth between them is rounding.
 fn both_sizes(saved: f64, rebuilt: f64, unit: &str) -> String {
-    let apart = |&n: &usize| format!("{saved:.n$}") != format!("{rebuilt:.n$}");
-    let differ = (saved - rebuilt).abs() > 1e-9 * saved.abs().max(rebuilt.abs());
-    let n = if differ { (3..=9).find(apart).unwrap_or(3) } else { 3 };
-    format!("{saved:.n$} {unit} saved, {rebuilt:.n$} {unit} rebuilt")
+    format!("{saved:.3} {unit} saved, {rebuilt:.3} {unit} rebuilt")
 }
 
 /// How the bodies `pieces` the rebuild makes of the one body `saved` differ from it, in plain words:
@@ -1711,7 +1708,7 @@ fn rebuilt_otherwise(s: &Session, saved: &ModelState, built: &BTreeSet<u64>) -> 
             let volumes = match (volume(body), now.and_then(volume)) {
                 // `why` mostly has them where they differ, and always for a mesh.
                 _ if why.contains(" mm³ rebuilt") || why.starts_with(IN_PIECES) => String::new(),
-                (Some(x), Some(y)) if volumes_differ(x, y) => format!("; volume {}", both_sizes(x, y, "mm³")),
+                (Some(x), Some(y)) => format!("; volume {}", both_sizes(x, y, "mm³")),
                 (Some(x), None) => format!("; volume {x:.3} mm³ saved"),
                 _ => String::new(),
             };
