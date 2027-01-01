@@ -1085,7 +1085,8 @@ ball's sphere. Setback: the rounds stop short and a 2n-sided hole is filled.*
   the run, and the blend is refused. A round larger than the step it is on comes past the plate too,
   which goes with the run's walls: it and every other run of planes the round comes past are carried
   on with them, so the round stops on the plate's top, and where one can't be, or a curved wall is in
-  the round's way, the round is refused. A chamfer goes on into the plate, as it does with no arm. A round refused as having no room on the flat face is built this way under one
+  the round's way, no run of that face is carried on. A wall past the end of a rounded edge is not in
+  the way of its round. A chamfer goes on into the plate, as it does with no arm. A round refused as having no room on the flat face is built this way under one
   condition, a planned wall that leaves none at any size: one leaning over the face, or one
   whose foot ends on the rounded edge. And where the build with the columns of such feet gives
   nothing, the round is built with the columns of the faces whose feet all close into loops,

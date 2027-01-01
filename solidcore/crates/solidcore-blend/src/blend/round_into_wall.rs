@@ -1089,9 +1089,11 @@ fn cylinder_along(
 }
 
 /// Not the fork's (SolidCraft #46351): whether a round of `size` along an edge of `picked` on face
-/// `f` (outward normal `up`) comes past the foot `g` of a wall on that face: nearer to it than where
-/// the round touches the face ([`contacts`]), at [`SAMPLES`] points along either. A foot that a
-/// picked edge ends on is where the round ends, not one it comes past.
+/// `f` (outward normal `up`) comes past the foot `g` of a wall on that face: nearer to it than
+/// where the round touches the face ([`contacts`]), and beside the edge, not past its end, where
+/// there is no round any more ([`runs_on`]). A foot that a picked edge ends on is where the round
+/// ends, not one it comes past. Beside an edge that is not straight, the distance alone tells, at
+/// [`SAMPLES`] points along either.
 fn round_comes_past(
     k: &Kernel,
     b: &Brep,
@@ -1103,15 +1105,39 @@ fn round_comes_past(
 ) -> Result<bool> {
     let tolerance = vertex::corner::xsect_tol_3d_of_brep(k, b).max(1e-6 * size.max(1.0));
     let at_foot: Vec<VertexId> = ends(b, g)?.into_iter().flatten().collect();
+    let foot = chords(k, b, g)?;
     let mut past = false;
     for &q in picked {
         if !edge::faces(b, q, None)?.contains(&f) {
             continue;
         }
-        if ends(b, q)?.is_some_and(|at| at.iter().any(|v| at_foot.contains(v))) {
+        let at = ends(b, q)?;
+        if at.is_some_and(|at| at.iter().any(|v| at_foot.contains(v))) {
             return Ok(false);
         }
-        let reach = contacts(k, b, f, up, q)?.map_or(size, |c| size * c.of_round);
+        let read = contacts(k, b, f, up, q)?;
+        let reach = read.as_ref().map_or(size, |c| size * c.of_round);
+        if let (Some(read), Some([s, t]), true) = (&read, at, straight(k, b, q)?) {
+            let (a, z) = (vertex::point(b, s)?, vertex::point(b, t)?);
+            let along = (z - a).unitize()?;
+            let start = a - along * runs_on(k, b, f, q, [t, s], read.on_face * reach)?;
+            let end = z + along * runs_on(k, b, f, q, [s, t], read.on_face * reach)?;
+            let band = [
+                (start, along),
+                (end, -along),
+                (a, read.on_face),
+                (a + read.on_face * reach, -read.on_face),
+            ];
+            past = past
+                || foot.iter().any(|&(from, to, beside)| {
+                    let mut left = (0.0, 1.0);
+                    band.iter().all(|&(at, into)| {
+                        left = held((from, to), at, into, beside - tolerance, left);
+                        left.0 <= left.1
+                    })
+                });
+            continue;
+        }
         for (from, to) in [(g, q), (q, g)] {
             for i in 0..=SAMPLES {
                 let p = edge_point(k, b, from, f64::from(i) / f64::from(SAMPLES))?;
@@ -2667,6 +2693,45 @@ fn feet_on(
     Ok(out)
 }
 
+/// Not the fork's (SolidCraft #46351): the columns of those open runs of planes `left` on face `f`
+/// (outward normal `up`) that a round of `size` along `picked` comes past ([`round_comes_past`]).
+/// `None` where one of them has no column, or where the round comes past a foot of `lost`, the
+/// walls that no column is planned for.
+#[allow(clippy::too_many_arguments)]
+fn past_by_the_round(
+    k: &Kernel,
+    b: &mut Brep,
+    f: FaceId,
+    up: Vec3,
+    lost: &[EdgeId],
+    left: &[Vec<Foot>],
+    picked: &[EdgeId],
+    size: f64,
+    below: f64,
+) -> Result<Option<Vec<WallColumn>>> {
+    for &g in lost {
+        if round_comes_past(k, b, f, up, g, picked, size)? {
+            return Ok(None);
+        }
+    }
+    let mut columns = Vec::new();
+    for run in left {
+        let mut past = false;
+        for &(g, _) in run {
+            past = past || round_comes_past(k, b, f, up, g, picked, size)?;
+        }
+        if !past {
+            continue;
+        }
+        let Some(c) = half_space_column(k, b, f, up, run, picked, size, below)? else {
+            return Ok(None);
+        };
+        // (the outline drawn in close to the feet would not hold all the round takes)
+        columns.push(WallColumn { beside: None, ..c });
+    }
+    Ok(Some(columns))
+}
+
 /// Each wall loop a blend of `size` on the edges `picked` runs into, as the column the
 /// application sweeps from it (the module docs), each wall whose foot is left open with both
 /// ends on the picked edges and stands outside its circle, as its cylinder carried on whole
@@ -2687,9 +2752,9 @@ fn feet_on(
 /// `round`: the blend is a round. Beside an open run planned, every other run of planes that the
 /// round comes past ([`round_comes_past`]) is planned with it then, as the plate a step stands on:
 /// the first run's box takes those walls away with its own, and the round would go on into them.
-/// Nothing is planned where such a run is no common part nor union of its walls, or where the round
-/// comes past another wall than a plane. A chamfer larger than its step goes on into the plate
-/// without an arm too, and is left to.
+/// No open run of that face is planned where such a run is no common part nor union of its walls,
+/// or where the round comes past another wall than a plane. A chamfer larger than its step goes on
+/// into the plate without an arm too, and is left to.
 ///
 /// # Errors
 /// [`SolidError::InvalidInput`] for no edges or a size not finite and positive; the kernel's
@@ -2834,24 +2899,9 @@ pub fn plan(
                     let curved = walls.iter().filter(|(_, w)| !matches!(w, Wall::Plane));
                     lost.extend(curved.map(|&(g, _)| g));
                 }
-                for g in lost {
-                    if round_comes_past(k, b, f, up, g, picked, size)? {
-                        return Ok(Vec::new());
-                    }
-                }
-                for run in left {
-                    let mut past = false;
-                    for &(g, _) in &run {
-                        past = past || round_comes_past(k, b, f, up, g, picked, size)?;
-                    }
-                    if !past {
-                        continue;
-                    }
-                    let Some(c) = half_space_column(k, b, f, up, &run, picked, size, below)? else {
-                        return Ok(Vec::new());
-                    };
-                    // (the outline drawn in close to the feet would not hold all the round takes)
-                    planned.push(WallColumn { beside: None, ..c });
+                match past_by_the_round(k, b, f, up, &lost, &left, picked, size, below)? {
+                    Some(more) => planned.extend(more),
+                    None => planned.clear(),
                 }
             }
             columns.extend(planned);
