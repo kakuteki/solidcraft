@@ -1846,6 +1846,12 @@ fn swaths(k: &Kernel, b: &Brep, q: EdgeId, size: f64) -> Result<Vec<Swath>> {
 /// outline `corners`, behind every wall kept and in front of one left out. So what all the walls
 /// together leave of those blends, the walls kept leave too.
 ///
+/// But every wall is kept where the blends that end on the walls `alone`, run on behind those,
+/// would come in front of another wall kept: nothing is given back there. So it is where the blend
+/// of the upright edge at a step's end comes under an arm close by: the top edge's blend would cut
+/// the step all along under the arm. Cut off by all the walls, it is refused where an edge lies
+/// beyond the arm ([`run_no_further`]).
+///
 /// # Errors
 /// The kernel's errors reading the edges, their faces, vertices and curves.
 #[allow(clippy::too_many_arguments)]
@@ -1898,6 +1904,37 @@ fn come_past(
         let fewer: Vec<usize> = kept.iter().copied().filter(|&j| j != i).collect();
         if clear(&fewer) {
             kept = fewer;
+        }
+    }
+    // the blends that end on the walls `alone`, run on past them
+    let wide = (c1 - c0).length() + (c3 - c0).length();
+    for &q in picked {
+        let Some([s, t]) = ends(b, q)? else {
+            continue;
+        };
+        if !edge::faces(b, q, None)?.contains(&f) {
+            continue;
+        }
+        for (v, far) in [(s, t), (t, s)] {
+            let (true, Some(read)) = (at_feet.contains(&v), contacts(k, b, f, up, q)?) else {
+                continue;
+            };
+            let at = vertex::point(b, v)?;
+            let reach = size * read.of_round.max(1.0);
+            let run_on = Swath {
+                from: at,
+                to: at + (at - vertex::point(b, far)?).unitize()? * wide,
+                contacts: vec![read.on_face * reach, read.on_other * reach],
+                around: 0.0,
+            };
+            let more = kept.iter().filter(|i| !alone.contains(i));
+            for wall in more.filter_map(|&i| feet.get(i)) {
+                let own = alone.iter().filter_map(|&i| feet.get(i));
+                let behind = slab.iter().copied().chain(own.map(|w| (w.at, w.into)));
+                if run_on.comes_into(tolerance, behind.chain([(wall.at, -wall.into)])) {
+                    return Ok((0..feet.len()).collect());
+                }
+            }
         }
     }
     Ok(kept)
