@@ -562,6 +562,25 @@ mod tests {
         }
     }
 
+    /// Probe, not for merging: what a box reads and what a feature reads of the same text, `w` = 1/8 in.
+    #[test]
+    fn probe_box_and_feature_read_alike() {
+        let mut s = solidcraft_engine::Session::default();
+        s.execute("document.units", &json!({"units": "in"})).unwrap();
+        s.execute("parameters.add", &json!({"name": "w", "expression": "1/8"})).unwrap();
+        let mut apart = Vec::new();
+        for text in ["0.25", "1/4", "w", "w * 2", "w + 1/8", "w + 1/8 in", "max(w, 1/4)", "w + if(gt(w, 1), 1, 0)"] {
+            let typed = eval(&s.doc, text, Kind::Length).map_err(|e| e.to_string());
+            let feature = Document::eval_as_features(&s.doc.evaluation_values(), &s.doc.with_design_unit(text, Kind::Length), Kind::Length)
+                .map_err(|e| e.to_string());
+            println!("PROBE {text:>22}: box {typed:?}, feature {feature:?}");
+            if typed != feature {
+                apart.push(text);
+            }
+        }
+        assert!(apart.is_empty(), "{apart:?}");
+    }
+
     #[test]
     fn empty_value_helpers_never_send_blank_text_to_parser() {
         let mm = Document::default();

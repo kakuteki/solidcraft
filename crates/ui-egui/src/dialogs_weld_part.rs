@@ -1251,6 +1251,26 @@ mod tests {
         assert!(inputs[0].items.is_empty() && !inputs[1].items.is_empty());
     }
 
+    /// Probe, not for merging: what the spacing of a row typed in an inch design comes out as, `w` = 1/8 in.
+    #[test]
+    fn probe_inch_spacing_of_a_row() {
+        let mut app = plate("in");
+        app.run("parameters.add", json!({"name": "w", "expression": "1/8"})).unwrap();
+        let (mut k, mut inputs) = panel(&app, "stud_pt", "M8");
+        inputs[0].items = vec![click(0.0)];
+        k.arrange = ROW;
+        let mut wrong = Vec::new();
+        for (text, inches) in [("1.125", 1.125), ("9/8", 1.125), ("w + 1", 1.125), ("w + 1 in", 1.125), ("w * 9", 1.125), ("max(w, 1)", 1.0)] {
+            k.pitch[0] = text.into();
+            let sent = commands(&app, &k, &inputs).map(|all| all[0].1["layout"]["row"]["pitch"].clone());
+            println!("PROBE spacing {text:>10}: sent {sent:?}, by hand {}", inches * 25.4);
+            if !sent.is_ok_and(|v| v.as_f64().is_some_and(|v| (v - inches * 25.4).abs() < 1e-6)) {
+                wrong.push(text);
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
     /// Every edge of the hole's rim, clicked twice over, is one place.
     #[test]
     fn weld_part_panel_takes_a_rim_as_one_place_w912() {
