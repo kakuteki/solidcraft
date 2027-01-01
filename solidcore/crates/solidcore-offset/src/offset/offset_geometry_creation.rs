@@ -8850,7 +8850,22 @@ impl OffsetGeometryCreation {
             let mut off_curve = false;
             if let Some(ends) = crossing_ends {
                 if ends.is_empty() {
-                    off_curve = true;
+                    let p = brep.vertex_point(base_vertex)?;
+                    eprintln!(
+                        "     beside a crossing edge at ({:.4} {:.4} {:.4}), none of its ends on the curve; local {}, {} other candidates",
+                        p.x, p.y, p.z, executive.is_local_operation(), solutions.len()
+                    );
+                    for sol in solutions.as_slice() {
+                        let t = sol.start.param(0)?;
+                        let at = curve_of(brep, curve_3d)?.evaluate_point(k, t)?;
+                        eprintln!(
+                            "       {:?} {t} at ({:.6} {:.6} {:.6})",
+                            sol.solution_type, at.x, at.y, at.z
+                        );
+                    }
+                    off_curve = executive.is_local_operation()
+                        || solutions.is_empty()
+                        || std::env::var("R46154").as_deref() != Ok("both");
                 } else {
                     solutions = ends;
                     face_solutions.clear();
@@ -14870,6 +14885,16 @@ impl OffsetGeometryCreation {
         let nat = cv.natural_interval();
         let dp1 = cv.drop_point(k, &nat, q1, None, margin1, None, SolverOperation::Minimize)?;
         let dp2 = cv.drop_point(k, &nat, q2, None, margin2, None, SolverOperation::Minimize)?;
+        for (q, dp, margin) in [(q1, &dp1, margin1), (q2, &dp2, margin2)] {
+            let (a, z) = (
+                cv.evaluate_point(k, nat.min())?,
+                cv.evaluate_point(k, nat.max())?,
+            );
+            eprintln!(
+                "     rail: vertex ({:.6} {:.6} {:.6}), dropped {} {:.7} at {:.6} of {:.6} to {:.6}, margin {margin:.7}; curve ({:.6} {:.6} {:.6}) to ({:.6} {:.6} {:.6})",
+                q.x, q.y, q.z, dp.success, dp.distance, dp.parameter, nat.min(), nat.max(), a.x, a.y, a.z, z.x, z.y, z.z
+            );
+        }
         if !dp1.success
             || !dp2.success
             || dp1.distance > margin1
