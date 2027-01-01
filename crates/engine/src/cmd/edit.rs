@@ -2867,7 +2867,10 @@ fn feature_info(s: &Session, f: &Feature, rolled_back: bool) -> Result<FeatureIn
         error: r.and_then(|r| r.error.clone()),
         error_code: r.and_then(|r| r.error_code.as_ref()).map(Into::into),
         warning: r.and_then(|r| r.warning.clone()),
-        note: r.and_then(|r| r.info_note(&s.doc)),
+        note: r.and_then(|r| r.info_note(&s.doc)).or_else(|| {
+            let moved = matches!(f.kind, FeatureKind::BodyTransfer { .. });
+            moved.then(|| solidcraft_doc::pieces_left_notes(&s.doc, &s.model.state()).remove(&f.id)).flatten()
+        }),
         notice: super::features::kept_separate_notice(s, f.id),
         report: feature_report(s, &f.kind, f.id),
         created_bodies,
@@ -3416,8 +3419,9 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
         false,
         s.doc.feature_index(id),
     )?;
-    if let FeatureKind::BodyTransfer { bodies, from, to, transform, .. } = &nf.kind {
+    if let FeatureKind::BodyTransfer { bodies, from, to, transform, pieces_left } = &nf.kind {
         solidcraft_doc::validate_body_transfer(&s.doc, &solidcraft_doc::plain(bodies), *from, *to, transform)?;
+        solidcraft_doc::validate_pieces_left(pieces_left.as_deref())?;
         nf.component = *to;
     }
     // Cell Grid refuses what its command refuses: a voronoi field on another shape would be stored
@@ -8589,6 +8593,10 @@ fn redefine(s: &mut Session, p: &Value, named: Option<&Feature>) -> Result<Value
             slot.participant_features = new.participant_features;
         }
         slot.keep_removed = keep_removed;
+        // An edit that leaves the material out keeps the step's own, not set as well as set.
+        if params.get("material").is_some() || params.get("entry").is_some_and(|v| !v.is_null()) {
+            slot.material = new.material;
+        }
         // A join that names how it treats pieces that share no face takes it; one that doesn't keeps its own.
         if params.get("touching").is_some_and(|v| !v.is_null()) {
             slot.touching = new.touching;
@@ -8890,6 +8898,8 @@ fn redefine(s: &mut Session, p: &Value, named: Option<&Feature>) -> Result<Value
         failing_joints: Vec::new(),
         param_warnings: Vec::new(),
         error: failure,
+        material: s.doc.feature(id).and_then(super::step_material::text),
+        entry: params.get("entry").and_then(Value::as_str).filter(|_| s.doc.feature(id).is_some_and(|f| f.material.is_some())).map(str::to_string),
     };
     let mut result = reply(cmd, out)?;
     // Behind the marker the constructor's warning is already in the reply.

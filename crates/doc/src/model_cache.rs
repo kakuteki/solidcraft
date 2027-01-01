@@ -442,6 +442,7 @@ struct BodyKey {
     source_name: Option<String>,
     source_transform: [u64; 16],
     support_frame: Option<[[u64; 4]; 4]>,
+    origin: Option<crate::BodyOrigin>,
     split_from: Option<String>,
     separated_from: Option<(String, u64)>,
     copied_from: Option<(String, u64)>,
@@ -473,6 +474,7 @@ impl BodyKey {
             source_name: b.source_name.clone(),
             source_transform,
             support_frame: b.support_frame.as_deref().map(|m| m.map(|col| col.map(f64::to_bits))),
+            origin: b.origin,
             split_from: b.split_from.clone(),
             separated_from: b.separated_from.clone(),
             copied_from: b.copied_from.clone(),
@@ -749,6 +751,9 @@ impl Writer {
         }
         if let Some(line) = &b.frame_member_line {
             r["frame_member_line"] = json!(line.as_ref());
+        }
+        if let Some(origin) = &b.origin {
+            r["origin"] = json!(origin);
         }
         if b.transferred {
             r["transferred"] = json!(true);
@@ -1284,6 +1289,13 @@ impl Model {
             if doc.features.iter().any(|f| matches!(f.kind, FeatureKind::FrameMember { .. } | FeatureKind::FrameCope { .. })) {
                 records["round_member_records"] = json!(1);
             }
+            // Its bodies say which frame or connector they come from: not in a model taken from an
+            // older release's and never evaluated since.
+            // What comes before the first of them has no origin to miss.
+            let first = doc.features.iter().find(|f| crate::body_origin::gives_origins(&f.kind));
+            if first.is_some_and(|first| self.results.iter().skip_while(|r| r.id != first.id).all(|r| r.state.origins_known())) {
+                records["body_origin_records"] = json!(1);
+            }
             if doc.features.iter().any(|f| matches!(f.kind, FeatureKind::Rib { new_body: true, .. })) {
                 records["rib_new_body_records"] = json!(1);
             }
@@ -1550,6 +1562,7 @@ impl SavedModel {
                 b.rim_anchor = Some(Arc::new(anchor));
             }
             b.frame_member_line = r.get("frame_member_line").map(|v| text(Some(v)).map(Arc::from)).transpose()?;
+            b.origin = r.get("origin").map(decode).transpose().map_err(|_| bad("saved model: origin"))?;
             b.transferred = r.get("transferred").and_then(Json::as_bool).unwrap_or(false);
             b.kept_removed = r.get("kept_removed").and_then(Json::as_bool).unwrap_or(false);
             // Older saved models keep none: their pieces read as bodies of their own until the
@@ -1681,8 +1694,14 @@ impl SavedModel {
         let mut feature_notes: Vec<(u64, FeatureNotes)> = Vec::new();
         let mut feature_note_weight = vec![0usize];
         if records.get("feature_notes").is_some() {
+            // Until 0.80.0 the copies a pattern made of a body with a cut counted as pieces of it.
+            let copies: std::collections::HashSet<(u64, &str)> =
+                model_bodies.iter().filter(|b| b.is_copy()).map(|b| (b.feature, b.name.as_str())).collect();
             for r in list("feature_notes")? {
-                let (feature, notes): (u64, FeatureNotes) = decode(r).map_err(|_| bad("saved model: feature notes"))?;
+                let (feature, mut notes): (u64, FeatureNotes) = decode(r).map_err(|_| bad("saved model: feature notes"))?;
+                if !copies.is_empty() {
+                    notes.cut_split = notes.cut_split.and_then(|split| split.without_copies(|name| copies.contains(&(feature, name))));
+                }
                 if notes.hole_start_moved.is_some_and(|moved| !moved.is_finite()) {
                     return Err(bad("saved model: feature notes"));
                 }
@@ -1844,6 +1863,7 @@ impl SavedModel {
                 cut_splits.extend(notes.cut_split.clone().map(|split| (*feature, split)));
             }
             let mut st = ModelState {
+                origins_unknown: self.records.get("body_origin_records").is_none(),
                 merged_mirror_pieces: match s.get("merged_mirror_pieces") {
                     Some(v) => {
                         let map: BTreeMap<String, String> = decode(v).map_err(invalid)?;
@@ -2516,6 +2536,9 @@ impl SavedModel {
         if let Some(version) = self.records.get("round_member_records") {
             records["round_member_records"] = version.clone();
         }
+        if let Some(version) = self.records.get("body_origin_records") {
+            records["body_origin_records"] = version.clone();
+        }
         if let Some(version) = self.records.get("tapped_thread_records") {
             records["tapped_thread_records"] = version.clone();
         }
@@ -2661,6 +2684,11 @@ impl Model {
     }
 
     fn adopt_on_its_kernel(doc: &Document, saved: &SavedModel, fingerprints_match: bool, final_only: bool, evaluate_missing: bool) -> Result<Model> {
+        let recovering = final_only && !fingerprints_match;
+        if !recovering && saved.records.get("body_origin_records").is_none() && doc.features.iter().any(|f| f.material.is_some()) {
+            // An older release saved over it: its pieces and copies would be weighed as the default.
+            return Err(bad("saved model: it does not say which frame its bodies come from"));
+        }
         if doc.features.iter().any(|f| matches!(f.kind, FeatureKind::FrameMember { .. } | FeatureKind::FrameCope { .. }))
             && saved.records.get("round_member_records").and_then(Json::as_u64) != Some(1)
         {
@@ -3123,7 +3151,6 @@ impl Model {
         // Last, with the bodies each feature made filled in above.
         crate::eval::note_loose_letters(doc, &mut model.results);
         crate::eval::note_left_behind(doc, &mut model.results);
-        crate::eval::note_pieces_left(doc, &mut model.results);
         Ok(model)
     }
 }
