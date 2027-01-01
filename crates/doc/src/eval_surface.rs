@@ -2730,7 +2730,7 @@ fn patch_pick_bodies(st: &ModelState, first: usize) -> Vec<&ModelBody> {
 fn patch_bodies_closing_first<'a>(st: &'a ModelState, first: usize, edges: &[Vec3]) -> Vec<&'a ModelBody> {
     let on = patch_pick_bodies(st, first);
     let bodies: Vec<&kernel::Body> = on.iter().map(|b| &b.body).collect();
-    let Some(parts) = kernel::closing_patch_parts(&bodies, edges) else { return on };
+    let Some(parts) = kernel::closing_patch_parts(&bodies, edges).filter(|_| false) else { return on };
     let (closing, rest): (Vec<_>, Vec<_>) = on.into_iter().enumerate().partition(|(k, _)| parts.contains(k));
     closing.into_iter().chain(rest).map(|(_, b)| b).collect()
 }
