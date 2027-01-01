@@ -1036,7 +1036,8 @@ pub fn shell_noted(
         let closed_inset = thickness < 0.0 && open.is_empty() && expect.solid();
         let regions = b.regions().iter().count();
         k.narrow_gaps.close(crate::session::gap_closing());
-        k.split_rims.begin(solidcore::kernel::SplitRim::InTheWay);
+        k.split_rims
+            .begin(crate::session::split_rim_way().min(solidcore::kernel::SplitRim::InTheWay));
         let made = if touching {
             k.with_touching_wall_rules(|k| shell_brep_full_noted(k, b, thickness, &open))
         } else {
