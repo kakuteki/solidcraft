@@ -6012,6 +6012,10 @@ fn fingerprint(doc: &Document, prev: u64, f: &Feature, vals: &BTreeMap<String, V
         "rib-exact-body-probes".hash(&mut h);
         // A rib refused with a step beside a hole's edge is built with that step off the edge (#43908).
         "rib-step-off-a-hole-43908".hash(&mut h);
+        if matches!(&f.kind, FeatureKind::Rib { normal: false, growth: None, .. }) {
+            // Saved ribs could have a crack beside a wall square to their curves: they rebuild once.
+            "rib-no-crack-beside-a-wall".hash(&mut h);
+        }
         if matches!(&f.kind, FeatureKind::Rib { normal: false, depth: None, .. }) {
             // Recompute the wall at its actual tips when it starts on a corner.
             "rib-plate-corner-22902".hash(&mut h);

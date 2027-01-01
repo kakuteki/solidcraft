@@ -3544,6 +3544,156 @@ fn a_rib_drawn_short_of_or_into_a_round_boss_fills_out_to_it() {
     }
 }
 
+/// A rib whose line is drawn into an upright wall is whole beside that wall without Extend ends too:
+/// a crack stayed there, up to a quarter of the thickness wide. How wide hangs on where in the wall
+/// the line ends.
+#[test]
+fn a_rib_drawn_into_an_upright_wall_leaves_no_crack_beside_it() {
+    let mut wrong = Vec::new();
+    let mut check = |outline: &[[f64; 2]], line: [[f64; 2]; 2], thick: f64, area: f64| {
+        let added = slanted_rib_adds(outline, line, &json!({"extend": false, "thickness": thick}));
+        if (added - thick * area).abs() >= 0.01 {
+            wrong.push(format!("{line:?}, {thick} thick: {added} against {}", thick * area));
+        }
+    };
+    let upright = floor_between_walls(0.0, 0.0, &[[40.0, 8.0]]);
+    for thick in [1.0, 2.0, 3.0, 6.0] {
+        for into in [3.0, 3.2, 2.9, 0.6] {
+            check(&upright, [[-into, 20.0], [40.0, 20.0]], thick, 480.0);
+            check(&upright, [[40.0 + into, 20.0], [0.0, 20.0]], thick, 480.0);
+        }
+    }
+    // The other wall leans away: 40 wide at the floor and 44 at the line.
+    check(&floor_between_walls(0.0, 6.0, &[[40.0, 8.0]]), [[-3.0, 20.0], [48.0, 20.0]], 2.0, 504.0);
+    assert!(wrong.is_empty(), "{} of 33:\n{}", wrong.len(), wrong.join("\n"));
+
+    // On both sides of the line, in a frame 40 wide from z = 8 to 100; and the rib's faces have the names
+    // they have with Extend ends: the crack was one more.
+    let mut names = Vec::new();
+    for extend in [false, true] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 80, "width": 30, "height": 120, "corner": [-20, -15, 0], "body_name": "Frame"}));
+        run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 92, "corner": [0, -15, 8], "operation": "cut"}));
+        let empty = volume(&mut s);
+        run(&mut s, "sketch.create", json!({"plane": "XZ", "flip": "x", "name": "Rib"}));
+        run(&mut s, "sketch.line", json!({"points": [[-3, 50], [44, 50]], "ids": ["top"]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.rib", json!({"sketch": "Rib", "curves": ["top"], "thickness": 2, "symmetric": true, "extend": extend}));
+        assert_eq!(s.model.state().bodies.len(), 1);
+        let added = volume(&mut s) - empty;
+        assert!((added - 7360.0).abs() < 0.01, "both sides, extend {extend}: {added}");
+        let listed = run(&mut s, "model.faces", json!({"body": "Frame"}));
+        let mut ribs: Vec<String> = listed["faces"].as_array().unwrap().iter().filter_map(|f| f["name"].as_str()).map(str::to_string).collect();
+        ribs.sort_unstable();
+        names.push(ribs);
+    }
+    assert_eq!(names[0], names[1], "without Extend ends and with");
+}
+
+/// The same beside a step up in the floor, which a level line passes over: in one body, and where the
+/// rib joins the floor and a second body beside it. The floor is 10 high to x = 40, and the line at
+/// z = 20 from `start` to 60. Beside a second body that doesn't take part the rib is as it was: see
+/// `a_root_rib_stops_at_a_moved_part_that_does_not_take_part`.
+#[test]
+fn a_rib_over_a_step_in_the_floor_leaves_no_crack_beside_it() {
+    let mut wrong = Vec::new();
+    for (step, thick, start) in [(12.0, 4.0, 30.0), (15.0, 2.0, 30.0), (15.0, 4.0, 30.3), (18.0, 2.0, 30.3), (18.0, 4.0, 30.0)] {
+        for apart in [false, true] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10, "corner": [0, 0, 0], "body_name": "Floor"}));
+            let mut up = json!({"length": 40, "width": 30, "height": step, "corner": [40, 0, 0], "operation": "join"});
+            if apart {
+                up["operation"] = json!("new");
+                up["body_name"] = json!("Step");
+            }
+            run(&mut s, "solid.box", up);
+            run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 15, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "Rib"}));
+            run(&mut s, "sketch.line", json!({"points": [[start, 20], [60, 20]], "ids": ["top"]}));
+            run(&mut s, "sketch.finish", json!({}));
+            let before = volume(&mut s);
+            run(&mut s, "solid.rib", json!({"sketch": "Rib", "curves": ["top"], "thickness": thick}));
+            let (added, want) = (volume(&mut s) - before, thick * ((40.0 - start) * 10.0 + 20.0 * (20.0 - step)));
+            if (added - want).abs() >= 0.01 {
+                wrong.push(format!("step to {step}, {thick} thick, from {start}, two bodies {apart}: {added} against {want}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 10:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The same beside a wall that is upright but for a little, with Extend ends or without: there the
+/// crack came from the corner at the wall's foot, cut off between two points of the line. Feet sharp,
+/// with a chamfer or with a round, the line falling, level or rising, drawn from the walls, from inside
+/// them or short of them. By the shoelace rule.
+#[test]
+fn a_rib_beside_an_almost_upright_wall_leaves_no_crack() {
+    let mut wrong = Vec::new();
+    let mut case = 0;
+    for lean in [-3.0, -1.0, -0.3, 0.0, 0.3, 1.0] {
+        for rise in [-3.0, -0.6, 0.0, 0.9] {
+            // The corner of the foot is cut from 3 up the wall to 3 along the floor.
+            let (up, along) = ([lean * 3.0 / 52.0, 11.0], [3.0, 8.0]);
+            let round = (0..=12).map(|i| f64::from(i) / 12.0).map(|u| [(1.0 - u) * (1.0 - u) * along[0] + u * u * up[0], 8.0 + 3.0 * u * u]);
+            for foot in [vec![[0.0, 8.0]], vec![along, up], round.collect()] {
+                let (before, after, extend) =
+                    [(3.0, 4.0, false), (0.0, 0.0, false), (3.1, -5.0, true), (0.7, 0.0, false), (-4.0, 4.0, true)][case % 5];
+                let thick = [2.0, 3.0, 6.0][case / 3 % 3];
+                case += 1;
+                let (a, b) = ([lean * 22.0 / 52.0, 30.0], [40.0, 30.0 + rise]);
+                let mut outline = vec![[-30.0, 0.0], [70.0, 0.0], [70.0, 60.0], [40.0, 60.0], [40.0, 8.0]];
+                outline.extend_from_slice(&foot);
+                outline.extend([[lean * 62.0 / 52.0, 70.0], [-30.0, 70.0]]);
+                let mut corners = vec![a, b, [40.0, 8.0]];
+                corners.extend_from_slice(&foot);
+                let area = corners.iter().zip(corners.iter().cycle().skip(1)).map(|(p, q)| p[0] * q[1] - q[0] * p[1]).sum::<f64>().abs() / 2.0;
+                let mut line = line_past(a, b, before, after);
+                if case % 2 == 0 {
+                    for p in outline.iter_mut().chain(&mut line) {
+                        p[0] = 40.0 - p[0];
+                    }
+                }
+                if case % 3 == 0 {
+                    line.reverse();
+                }
+                let want = thick * area;
+                let added = slanted_rib_adds(&outline, line, &json!({"extend": extend, "thickness": thick}));
+                if (added - want).abs() >= 0.01 {
+                    wrong.push(format!("lean {lean}, foot {foot:?}, {line:?}, {thick} thick, extend {extend}: {added} against {want}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {case}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// With its thickness to one side (#31936) no crack stays either: the wall the line is drawn into has to
+/// be solid where the rib is, not on the other side of the line. It is upright and turns by 0.05 across
+/// the thickness, so the rib is 40 wide at the sketch, a little more or less at its other face, and
+/// halfway between the two on average; 12 high. The rib stands against a plate in the second part.
+#[test]
+fn a_one_sided_rib_drawn_into_an_upright_wall_leaves_no_crack() {
+    let mut wrong = Vec::new();
+    for side in ["side1", "side2"] {
+        for thick in [2.0, 3.0, 5.0] {
+            for into in [0.02, 0.1, 3.0] {
+                let options = json!({"thickness": thick});
+                let line = [[-3.0, 20.0], [40.0 + into, 20.0]];
+                let mut s = floor_to_a_turned_wall(0.05);
+                let turned = one_sided_rib_adds(&mut s, side, line, &options);
+                let wide = 40.0 + 0.05 * thickness_along_y(&s, side) * thick / 2.0;
+                let mut s = part_beside_its_sketch(&floor_between_walls(0.0, 0.0, &[[40.0, 8.0]]), side, true);
+                let against = one_sided_rib_adds(&mut s, side, line, &options);
+                for (part, added, want) in [("turned", turned, 12.0 * wide * thick), ("against a plate", against, 480.0 * thick)] {
+                    if (added - want).abs() >= 0.02 {
+                        wrong.push(format!("{part}, {side}, {thick} thick, {into} into the wall: {added} against {want}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 36:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 #[test]
 fn emboss_and_deboss_on_a_face() {
     let mut s = Session::default();
