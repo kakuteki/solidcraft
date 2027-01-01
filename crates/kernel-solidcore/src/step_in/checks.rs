@@ -651,7 +651,7 @@ pub(super) enum Ended {
 
 impl Ended {
     fn of(settled: &Settled) -> Ended {
-        if settled.stopped || settled.gave_up {
+        if settled.stopped {
             Ended::Stopped
         } else {
             Ended::Found { issues: settled.issues.clone(), heals: settled.heals.clone() }
