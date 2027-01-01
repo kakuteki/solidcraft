@@ -50,10 +50,7 @@
 //! run of walls all square to the face that a straight picked edge runs into at its end (a
 //! window's sides): then the edges the first blends find must run no further than the picked
 //! edges' ends ([`run_no_further`]), and where that gives nothing the outlines are drawn in
-//! close beside the walls ([`WallColumn::drawn_in`]) once more. Where the run goes round an arm,
-//! the wall the picked edge runs into cuts the blend off alone ([`WallColumn::cut_off`]). The
-//! edges found must run no further beside leaning planes either ([`may_run_on`]). A round that
-//! comes past other planes on the face, as the plate a step stands on, stops on them too ([`plan`]).
+//! close beside the walls ([`WallColumn::drawn_in`]) once more.
 //!
 //! Both kinds are columns of feet that close no loop ([`WallColumn::open`]), and two things
 //! hold for both. A blend refused as having no room on its face is built here only beside a wall
@@ -77,9 +74,9 @@
 use solidcore::blend::blend_refusal::chain_continuation;
 use solidcore::blend::fillet_executive::session::BAND_CHAIN_TANGENCY;
 use solidcore::blend::round_into_wall::{
-    any_on_an_edge, edge_samples, end_points, join_pieces, may_run_on, on_feet, on_picked,
-    picked_points, plan, plan_bores, plan_on_spheres, run_no_further, sphere_faces, turns,
-    SphereWall, WallColumn, WallPiece,
+    any_on_an_edge, edge_samples, end_points, join_pieces, on_feet, on_picked, picked_points, plan,
+    plan_bores, plan_on_spheres, run_no_further, sphere_faces, turns, SphereWall, WallColumn,
+    WallPiece,
 };
 use solidcore::geom::attribute::{ids, Attribute, AttributeHandle, AttributeHandlers, Behavior};
 use solidcore::kernel::Kernel;
@@ -723,8 +720,7 @@ fn into_planned_walls(
         let Some(picked) = convex_edges(k, b, copied_order, edges)? else {
             return Ok(Ok(None));
         };
-        let round = kind == Blend::Round;
-        let mut columns = plan(k, b, &picked, size, square_runs, round_walls, round)?;
+        let mut columns = plan(k, b, &picked, size, square_runs, round_walls)?;
         if round_walls && !columns.iter().any(WallColumn::round) {
             return Ok(Ok(None));
         }
@@ -787,7 +783,7 @@ fn into_planned_walls(
         let Some(mids) = middles(k, b, &picked)? else {
             return Ok(Ok(None));
         };
-        let ends = if square_runs || may_run_on(k, b, &columns, &picked)? {
+        let ends = if square_runs {
             Some(end_points(b, &picked)?)
         } else {
             None
@@ -1081,7 +1077,7 @@ pub(super) fn separate_square_runs(
                 return Ok(Ok(None));
             }
         }
-        let square = plan(k, b, &picked, size, true, false, false)?
+        let square = plan(k, b, &picked, size, true, false)?
             .iter()
             .any(|c| !c.half_spaces.is_empty() && !c.leans());
         Ok(Ok::<_, Error>(square.then_some(run)))
@@ -1122,7 +1118,7 @@ pub(super) fn plans_square_runs(
                 return Ok(false);
             }
         }
-        Ok(plan(k, b, &picked, size, true, false, false)?
+        Ok(plan(k, b, &picked, size, true, false)?
             .iter()
             .any(|c| !c.half_spaces.is_empty() && !c.leans()))
     })
@@ -1146,7 +1142,7 @@ thread_local! {
 struct Steps<'a> {
     /// The picked edges' end points, where the edges a first blend finds on the part without
     /// the walls must run no further ([`run_no_further`]): asked only for the last answer
-    /// with open runs of square walls and where [`may_run_on`] says; `None` elsewhere.
+    /// with open runs of square walls; `None` elsewhere.
     ends: Option<&'a [Vec3]>,
     /// What the body built must pass.
     expect: Expect,
@@ -1378,7 +1374,7 @@ fn build(
             // the walls' material: the common part of their half-spaces where they bound a
             // convex piece, their union where the run wraps round a gap
             let mut walls: Option<Body> = None;
-            for h in column.cut_off() {
+            for h in &column.half_spaces {
                 let pieces: Vec<Curve> = h.pieces.iter().map(curve).collect();
                 let half = swept(&pieces, h.slope, h.length)?;
                 walls = match walls {
