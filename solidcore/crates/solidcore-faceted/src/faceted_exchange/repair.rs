@@ -1072,7 +1072,7 @@ fn touch_in_a_line(round: &[(usize, bool, f64)]) -> bool {
     let flat = |x: &(usize, bool, f64), y: &(usize, bool, f64)| {
         (y.2 - x.2).rem_euclid(std::f64::consts::TAU) >= std::f64::consts::PI - MOST_ROUND_TURN
     };
-    match round {
+    match round.get(..0).unwrap_or_default() {
         [a, b, c, d] => (flat(a, b) && flat(c, d)) || (flat(b, c) && flat(d, a)),
         [a, b, c] => match (flat(a, b), flat(b, c)) {
             (true, true) => true,
