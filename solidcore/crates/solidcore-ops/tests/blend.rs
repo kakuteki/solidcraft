@@ -49018,6 +49018,291 @@ mod round_into_wall {
         }
     }
 
+    /// The plate and the step of [`step_behind_arms`], and in front of the step `arm` on a leg
+    /// (x 17..21, y 2..4).
+    fn step_behind(arm: Body) -> Body {
+        let leg = make_box([17.0, 2.0, 10.0], [4.0, 2.0, 3.0]).unwrap();
+        with_all(step_behind_arms(&[], false), [leg, arm])
+    }
+
+    /// `b` with each of `more` joined to it.
+    fn with_all(b: Body, more: impl IntoIterator<Item = Body>) -> Body {
+        more.into_iter()
+            .fold(b, |b, m| boolean(b, m, BooleanOp::Union).unwrap().unwrap())
+    }
+
+    /// An arm 7 long in front of the step, of the same `outline` (x and z) all along it.
+    fn arm_along<const N: usize>(outline: [[f64; 2]; N]) -> Body {
+        prism(outline.map(|[x, z]| [x, 3.0, z]), [0.0, 1.0, 0.0], 7.0)
+    }
+
+    /// An arm 2.5 thick, level with the step's top, of the `outline` (x and y) seen from above.
+    fn arm_from_above<const N: usize>(outline: [[f64; 2]; N]) -> Body {
+        prism(outline.map(|[x, y]| [x, y, 10.5]), [0.0, 0.0, 1.0], 2.5)
+    }
+
+    /// The blend `size` of the step's top edge at `x`, asked as [`step_blend_takes`] asks it, is
+    /// refused and leaves `b` as it was.
+    fn step_blend_is_refused(b: &Body, kind: Blend, x: f64, size: f64, at: &str) {
+        let before = volume(b);
+        let edge = edge_at(b, [x, 10.0, 13.0]);
+        let last_try = BlendOptions {
+            square_wall_runs: true,
+            ..BlendOptions::default()
+        };
+        let refused = blend_with(b, kind, &[edge], &[size], &[], Corners::Filled, last_try);
+        assert!(
+            refused.is_err(),
+            "{at}: {refused:?}, {} taken",
+            before - volume(b)
+        );
+        assert!(rel(volume(b), before) < 1e-12, "{at}");
+    }
+
+    /// SolidCraft #46350: the arm's side slanted in the step's plane, so the arm is wider or
+    /// narrower at its underside (z = 10.5) than at its top. The chamfer ends on the plane of that
+    /// side, carried on down under the arm, and leaves the edge beyond the arm alone: that was cut
+    /// too, 272.92 and 284.58 for the first of each.
+    ///
+    /// By hand: at `s` below the edge the chamfer is `size - s` deep and `slant s` shorter than the
+    /// picked edge, so it takes `size^2 / 2 long - slant size^3 / 6`.
+    #[test]
+    fn a_chamfer_wider_than_its_step_ends_on_an_arm_s_slanted_side() {
+        all_fixes();
+        let arm = |from: f64, [left, right]: [f64; 2]| {
+            [[left, 10.5], [right, 10.5], [22.0, 13.0], [from, 13.0]]
+        };
+        let wider = arm(16.0, [16.0, 24.0]);
+        let narrower = arm(16.0, [16.0, 20.0]);
+        let both = arm(16.0, [14.0, 24.0]);
+        // at the step's end: no edge beyond them. The second one's side leads 8 back under it
+        let at_the_end = arm(0.0, [0.0, 24.0]);
+        let steep = arm(0.0, [0.0, 17.0]);
+        // (the arm, where the edge is picked, the size, its length, the slant, the others)
+        for (outline, x, size, long, slant, left) in [
+            (wider, 30.0, 4.0, 18.0, 0.8, &[8.0, 19.0][..]),
+            (wider, 30.0, 3.1, 18.0, 0.8, &[8.0, 19.0][..]),
+            (wider, 30.0, 2.0, 18.0, 0.8, &[8.0, 19.0][..]),
+            (narrower, 30.0, 4.0, 18.0, -0.8, &[8.0, 19.0][..]),
+            (narrower, 30.0, 3.1, 18.0, -0.8, &[8.0, 19.0][..]),
+            (narrower, 30.0, 2.0, 18.0, -0.8, &[8.0, 19.0][..]),
+            (both, 30.0, 4.0, 18.0, 0.8, &[8.0, 19.0][..]),
+            (both, 8.0, 4.0, 16.0, 0.8, &[19.0, 30.0][..]),
+            (at_the_end, 30.0, 4.0, 18.0, 0.8, &[10.0][..]),
+            (steep, 30.0, 4.0, 18.0, -2.0, &[10.0][..]),
+        ] {
+            let at = format!("{outline:?}, {size} at {x}");
+            let b = step_behind(arm_along(outline));
+            let got = step_blend_takes(&b, Blend::Chamfer, x, size, left, &at);
+            let expect = size * size / 2.0 * long - slant * size * size * size / 6.0;
+            assert!(rel(got, expect) < 1e-9, "{at}: took {got}, not {expect}");
+        }
+    }
+
+    /// SolidCraft #46350: the arm wider or narrower in front of the step than on it, so its side is
+    /// square to the plate and leans over the step's face. The chamfer ends on that side's plane
+    /// carried on into the step: 281.64 and 275.86 with the edge beyond the arm.
+    ///
+    /// By hand: at `t` into the step the chamfer is `size - t` high and `slant t` longer than the
+    /// picked edge, so it takes `size^2 / 2 long + slant size^3 / 6`.
+    #[test]
+    fn a_chamfer_wider_than_its_step_ends_on_the_side_of_a_tapered_arm() {
+        all_fixes();
+        let arm = |[left, right]: [f64; 2]| [[left, 3.0], [right, 3.0], [22.0, 10.0], [16.0, 10.0]];
+        let back = 2.0 / 7.0;
+        // (the arm, where the edge is picked, the size, its length, the slant, the others)
+        for (outline, x, size, long, slant, left) in [
+            (arm([16.0, 24.0]), 30.0, 4.0, 18.0, back, [8.0, 19.0]),
+            (arm([16.0, 24.0]), 30.0, 2.0, 18.0, back, [8.0, 19.0]),
+            (arm([16.0, 20.0]), 30.0, 4.0, 18.0, -back, [8.0, 19.0]),
+            (arm([14.0, 24.0]), 30.0, 4.0, 18.0, back, [8.0, 19.0]),
+            (arm([14.0, 24.0]), 8.0, 4.0, 16.0, back, [19.0, 30.0]),
+        ] {
+            let at = format!("{outline:?}, {size} at {x}");
+            let b = step_behind(arm_from_above(outline));
+            let got = step_blend_takes(&b, Blend::Chamfer, x, size, &left, &at);
+            let expect = size * size / 2.0 * long + slant * size * size * size / 6.0;
+            assert!(rel(got, expect) < 1e-9, "{at}: took {got}, not {expect}");
+        }
+    }
+
+    /// Where the plane of the arm's side doesn't tell where the chamfer ends, it is refused, and not
+    /// left on the edge beyond the arm (293.33, 298.62 and 271.87 taken).
+    #[test]
+    fn a_chamfer_past_the_far_side_of_an_arm_is_refused() {
+        all_fixes();
+        for (arm, at) in [
+            // 4 below the edge the side's plane is 8 back, past the arm's 6 at the top
+            (
+                arm_along([[16.0, 10.5], [17.0, 10.5], [22.0, 13.0], [16.0, 13.0]]),
+                "leading back under the arm",
+            ),
+            // and here 4 into the step
+            (
+                arm_from_above([[16.0, 3.0], [36.0, 3.0], [22.0, 10.0], [16.0, 10.0]]),
+                "leading back into the step",
+            ),
+            // the side goes out to x = 24 half-way down and back again: 4 below the edge the upper
+            // half's plane is at x = 28.4, where the arm is not
+            (
+                arm_along([
+                    [16.0, 10.5],
+                    [22.0, 10.5],
+                    [24.0, 11.75],
+                    [22.0, 13.0],
+                    [16.0, 13.0],
+                ]),
+                "a side in two halves",
+            ),
+        ] {
+            step_blend_is_refused(&step_behind(arm), Blend::Chamfer, 30.0, 4.0, at);
+        }
+    }
+
+    /// The chamfer of 4 of the edge between an arm and something else in front of the step, x
+    /// 22..34, leaves the edges beyond both alone. What stood beyond the arm was cut away with it
+    /// and the chamfer ran on past it, to the step's end: 281.64 beside the tapered arm and the
+    /// rib, 138 beside the tapered rib and the arm.
+    ///
+    /// By hand: the plate is in one run of walls with a rib, so the chamfer stops on the plate, 3
+    /// below the edge. At `s` below the edge it is `4 - s` deep, and `2 / 7` longer than the edge for
+    /// each mm into the step: `7.5 * 12`, and `(4^3 - 1) / 3 / 7` more beside a tapered side.
+    #[test]
+    fn a_chamfer_between_an_arm_and_a_rib_leaves_the_edges_beyond_both() {
+        all_fixes();
+        let arm = step_behind_arms(&[[16.0, 22.0]], false);
+        let tapered = [[16.0, 3.0], [24.0, 3.0], [22.0, 10.0], [16.0, 10.0]];
+        let tapered_rib = prism(tapered.map(|[x, y]| [x, y, 10.0]), [0.0, 0.0, 1.0], 3.0);
+        let rib = || make_box([34.0, 2.0, 10.0], [3.0, 8.0, 3.0]).unwrap();
+        let far_arm = [
+            make_box([34.0, 2.0, 10.0], [3.0, 2.0, 3.0]).unwrap(),
+            make_box([34.0, 4.0, 10.5], [3.0, 6.0, 2.5]).unwrap(),
+        ];
+        for (b, expect, at) in [
+            (with_all(arm, [rib()]), 90.0, "arm and rib"),
+            (
+                with_all(step_behind(arm_from_above(tapered)), [rib()]),
+                93.0,
+                "tapered arm and rib",
+            ),
+            (
+                with_all(
+                    with_all(step_behind_arms(&[], false), [tapered_rib]),
+                    far_arm,
+                ),
+                93.0,
+                "tapered rib and arm",
+            ),
+        ] {
+            let got = step_blend_takes(&b, Blend::Chamfer, 28.0, 4.0, &[8.0, 19.0, 39.0], at);
+            assert!(rel(got, expect) < 1e-9, "{at}: took {got}, not {expect}");
+        }
+    }
+
+    /// Where what stands at the picked edge's other end can't be given back, or the edge beyond the
+    /// arm is longer than what is given back, the chamfer is refused. It ran on past it: 278.75,
+    /// 256.04, 281.64 and 1083.75 taken.
+    #[test]
+    fn a_chamfer_that_would_run_on_past_what_stands_beyond_an_arm_is_refused() {
+        all_fixes();
+        let arm = || step_behind_arms(&[[16.0, 22.0]], false);
+        let rib = make_box([34.0, 2.0, 10.0], [3.0, 8.0, 3.0]).unwrap();
+        // on the plate between the two, 1 high: the walls are then no common part and no union
+        let low_rib = make_box([30.0, 2.0, 10.0], [2.0, 8.0, 1.0]).unwrap();
+        // its side leads back past its other one, as in `a_chamfer_past_the_far_side_of_an_arm_is_refused`
+        let leading_back = [
+            make_box([36.0, 2.0, 10.0], [2.0, 2.0, 3.0]).unwrap(),
+            arm_along([[38.0, 10.5], [39.0, 10.5], [39.0, 13.0], [34.0, 13.0]]),
+        ];
+        let tapered = [[16.0, 3.0], [24.0, 3.0], [22.0, 10.0], [16.0, 10.0]];
+        // half of it in front of the step, upright: a round wall across the step's face
+        let post = make_cylinder([36.0, 10.0, 10.0], 2.0, 3.0).unwrap();
+        for (b, at) in [
+            (with_all(arm(), [low_rib, rib]), "a low rib before a rib"),
+            (with_all(arm(), leading_back), "an arm leading back"),
+            (
+                with_all(step_behind(arm_from_above(tapered)), [post]),
+                "a round post",
+            ),
+        ] {
+            step_blend_is_refused(&b, Blend::Chamfer, 28.0, 4.0, at);
+        }
+        // the rib's walls and the plate reach all along the step, but not what they give back
+        let long = with_all(
+            make_box([0.0; 3], [200.0, 30.0, 10.0]).unwrap(),
+            [
+                make_box([0.0, 10.0, 10.0], [200.0, 10.0, 3.0]).unwrap(),
+                make_box([100.0, 2.0, 10.0], [6.0, 2.0, 3.0]).unwrap(),
+                make_box([100.0, 4.0, 10.5], [6.0, 6.0, 2.5]).unwrap(),
+                make_box([150.0, 2.0, 10.0], [3.0, 8.0, 3.0]).unwrap(),
+            ],
+        );
+        step_blend_is_refused(&long, Blend::Chamfer, 145.0, 4.0, "100 beyond the arm");
+    }
+
+    /// A step `long` along x, 3 high on a block 20 deep (y 10..30), the plate in front of it only
+    /// at x = `plate`, and the first arm of
+    /// `a_chamfer_wider_than_its_step_ends_on_the_side_of_a_tapered_arm` moved to x = `arm`.
+    fn long_step(long: f64, [from, to]: [f64; 2], arm: f64) -> Body {
+        let outline = [[0.0, 3.0], [8.0, 3.0], [6.0, 10.0], [0.0, 10.0]];
+        with_all(
+            make_box([0.0, 10.0, 0.0], [long, 20.0, 10.0]).unwrap(),
+            [
+                make_box([from, 0.0, 0.0], [to - from, 10.0, 10.0]).unwrap(),
+                make_box([0.0, 10.0, 10.0], [long, 10.0, 3.0]).unwrap(),
+                make_box([arm + 1.0, 2.0, 10.0], [4.0, 2.0, 3.0]).unwrap(),
+                arm_from_above(outline.map(|[x, y]| [arm + x, y])),
+            ],
+        )
+    }
+
+    /// The edge beyond the arm is given back only within the blend's reach of the arm, 12 sizes and
+    /// a little more. An edge longer than that was cut from there on (1561.64 taken); it is refused.
+    /// On a shorter step the chamfer ends on the arm's side as above.
+    #[test]
+    fn a_chamfer_beside_an_arm_on_a_long_step_leaves_the_edge_beyond_or_is_refused() {
+        all_fixes();
+        let b = long_step(70.0, [30.0, 60.0], 40.0);
+        let got = step_blend_takes(&b, Blend::Chamfer, 60.0, 4.0, &[1.0, 32.0], "40 beyond");
+        let expect = 8.0 * 24.0 + 2.0 / 7.0 * 64.0 / 6.0;
+        assert!(rel(got, expect) < 1e-9, "took {got}, not {expect}");
+        let b = long_step(200.0, [80.0, 130.0], 100.0);
+        step_blend_is_refused(&b, Blend::Chamfer, 150.0, 4.0, "100 beyond");
+    }
+
+    /// Blends that every wall of a run cuts off together, as before.
+    ///
+    /// - The arm of `a_chamfer_past_the_far_side_of_an_arm_is_refused` with its side in two halves,
+    ///   at the step's end, x 0..22 at the edge, where no edge lies beyond it: the chamfer of 4 takes
+    ///   its whole section along 40, 320, less the arm's outline carried on into the step,
+    ///   `(4 - s) (22 + 1.6 s)` over `s` from 0 to 1.25 and `(4 - s) (26 - 1.6 s)` from there to
+    ///   2.5: 158.125.
+    /// - T-7242's overhang and the chamfer of 1 under it, with the top edge past the overhang's end,
+    ///   20 long, in the same pick. Without the overhang the top edge runs on behind it, where all of
+    ///   it is given back.
+    #[test]
+    fn a_blend_that_ends_past_an_arm_is_cut_off_by_all_its_walls() {
+        all_fixes();
+        let halves = arm_along([
+            [0.0, 10.5],
+            [22.0, 10.5],
+            [24.0, 11.75],
+            [22.0, 13.0],
+            [0.0, 13.0],
+        ]);
+        let b = step_behind(halves);
+        let got = step_blend_takes(&b, Blend::Chamfer, 30.0, 4.0, &[10.0], "two halves");
+        assert!(rel(got, 161.875) < 1e-9, "took {got}, not 161.875");
+        let b = block_with_an_overhang(0.05);
+        let before = volume(&b);
+        let picks = [[30.0, 0.0, 0.0], [50.0, 0.0, 20.0]].map(|p| edge_at(&b, p));
+        blend(&b, Blend::Chamfer, &picks, &[1.0; 2], &[], Corners::Filled).unwrap();
+        assert!(b.check(CheckLevel::All).unwrap().is_valid());
+        let got = before - volume(&b);
+        let expect = 1.0 / (6.0 * 0.05) + (40.0 - 1.0 / 0.05) / 2.0 + 10.0 + 10.0;
+        assert!(rel(got, expect) < 1e-9, "took {got}, not {expect}");
+    }
+
     /// A flat arm x 0..20, y -6.3..6.3 running into a round hub of radius 7 about the z axis
     /// (its top at z = 8.5), both on a plate, the arm's top `step` above the hub's. Over the hub
     /// (x up to `sqrt(7^2 - 6.3^2)` = 3.05 on the arm's sides) an arm's side is only `step`

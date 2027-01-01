@@ -3210,6 +3210,57 @@ fn a_blend_wider_than_its_step_leaves_the_edge_beyond_a_bracket() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// #46350: the same step with an arm whose right side is slanted, x = 22 at its top and `low` at its
+/// underside. The edge on its right, 18 mm long, blended by more than the step is high took the one
+/// on its left too: 272.92 and 284.58 mm³ for the 4 mm chamfer. It is left alone, and the blend ends
+/// on the plane of the arm's side, `(low - 22) / 2.5` further along the edge for each mm down.
+///
+/// By hand, the chamfer's depth `4 - s` at `s` below the edge, times what is left of the edge there.
+#[test]
+fn a_blend_wider_than_its_step_ends_on_the_side_of_a_slanted_arm() {
+    let (off, on) = (json!({"distance": 4, "overflow": "roll_past"}), json!({"distance": 4, "overflow": "keep_edges"}));
+    let mut wrong = Vec::new();
+    for low in [24.0, 20.0] {
+        let slant = (low - 22.0) / 2.5;
+        let equal = |d: f64| d * d / 2.0 * 18.0 - slant * d * d * d / 6.0;
+        for (sizes, by_hand, built) in [
+            (json!({"distance": 2}), equal(2.0), true),
+            // lower than the step and past the arm's underside: refused, or else right
+            (json!({"distance": 2.9}), equal(2.9), false),
+            (off.clone(), equal(4.0), true),
+            (on.clone(), equal(4.0), true),
+            // 4 into the step and 2 down it: 4 - 2 s deep
+            (json!({"distance": 4, "distance2": 2}), 72.0 - slant * 8.0 / 3.0, true),
+        ] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"corner": [0, 0, 0], "length": 40, "width": 30, "height": 10, "body_name": "Plate"}));
+            for (corner, [length, width]) in [([0.0, 10.0, 10.0], [40.0, 10.0]), ([17.0, 2.0, 10.0], [4.0, 2.0])] {
+                let more = json!({"corner": corner, "length": length, "width": width, "height": 3, "operation": "join", "targets": ["Plate"]});
+                run(&mut s, "solid.box", more);
+            }
+            run(&mut s, "sketch.create", json!({"name": "Arm", "plane": {"origin": [0, 10, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}}));
+            run(&mut s, "sketch.line", json!({"points": [[16, 10.5], [low, 10.5], [22, 13], [16, 13]], "closed": true}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.extrude", json!({"sketch": "Arm", "distance": 7, "operation": "join", "targets": ["Plate"]}));
+            let before = volume(&mut s);
+            let mut asked = sizes;
+            asked["edges"] = json!([[30, 10, 13]]);
+            let made = s.execute("solid.chamfer", &asked);
+            let taken = before - volume(&mut s);
+            if made.is_err() && !built && taken.abs() < 1e-9 {
+                continue;
+            }
+            let at = run(&mut s, "inspect.classify_points", json!({"body": "Plate", "points": [[8, 10.1, 12.9], [30, 10.1, 12.9]]}));
+            let class = |i: usize| at["results"][i]["class"].as_str().map(str::to_owned);
+            let left = [class(0), class(1)];
+            if (taken - by_hand).abs() > 1e-6 || left != ["inside", "outside"].map(|c| Some(c.to_owned())) {
+                wrong.push(format!("low {low}, {asked}: {taken} off, by hand {by_hand}; {left:?}: {made:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// `fillet-pin-on-low-step-0.69.0.sc` was saved by SolidCraft 0.69.0 (#36291): a step 10 x 10 and
 /// 0.2 high on a 20 x 10 x 20 block, a pin 0.4 x 0.4 x 3 on it 0.5 to 0.9 from its top edge, and
 /// that edge rounded 1. The round rolls past the step's foot and took all the material under the
