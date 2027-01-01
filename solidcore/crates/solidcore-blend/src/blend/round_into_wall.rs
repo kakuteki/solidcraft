@@ -228,8 +228,9 @@ pub struct WallColumn {
     /// loop and for a cylinder square to the face carried on ([`Self::open_ends`]).
     pub half_spaces: Vec<HalfSpace>,
     /// Not the fork's (SolidCraft #46298): the places in [`Self::half_spaces`] of the walls that
-    /// alone cut the blend off, those that picked edges end on ([`cut_off_by`]). Empty where every
-    /// wall does.
+    /// cut the blend off where some of the run's do: those that picked edges end on
+    /// ([`cut_off_by`]) and those that the blend of another one comes past ([`come_past`]). Empty
+    /// where every wall does.
     pub alone: Vec<usize>,
     /// Not the fork's (SolidCraft #46298): the column's outline where [`Self::alone`] names walls
     /// square to the face: the first outline, also where the box is drawn in close beside the walls
@@ -1660,6 +1661,99 @@ fn cut_off_by(
     Ok(alone.into_iter().map(|(i, _)| i).collect())
 }
 
+/// Not the fork's (SolidCraft #46298): `alone`, the walls of [`cut_off_by`], with every other wall in
+/// `feet` that the blend of one more picked edge of `f` can come past. Such an edge ends on none of
+/// the feet: the plate's rim in front of a rib, say, whose two sides the rim behind it ends on. Its
+/// blend stops at the rib's front, which the walls `alone` do not tell: cut off by those only, it
+/// would be undone in front of the rib too.
+///
+/// A wall is among them where such an edge comes within [`REACH`] sizes of what lies within the
+/// column's outline `corners`, behind every wall of `alone` and in front of that wall. An edge that
+/// is not straight is read in [`SAMPLES`] chords, each with half its length to spare.
+///
+/// # Errors
+/// The kernel's errors reading the edges' faces, vertices and curves.
+#[allow(clippy::too_many_arguments)]
+fn come_past(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    feet: &[OwnFoot],
+    alone: &[usize],
+    picked: &[EdgeId],
+    corners: &[Point3; 4],
+    size: f64,
+) -> Result<Vec<usize>> {
+    let mut at_feet = Vec::new();
+    let mut walls = Vec::new();
+    for foot in feet {
+        at_feet.extend(ends(b, foot.edge)?.into_iter().flatten());
+        walls.push((foot.at, foot.into));
+    }
+    // the chords of the other picked edges, each with how far its blend can reach from it
+    let mut chords = Vec::new();
+    for &q in picked {
+        let on_a_foot = ends(b, q)?.is_some_and(|at| at.iter().any(|v| at_feet.contains(v)));
+        if on_a_foot || !edge::faces(b, q, None)?.contains(&f) {
+            continue;
+        }
+        let parts = if straight(k, b, q)? { 1 } else { SAMPLES };
+        let mut from = edge_point(k, b, q, 0.0)?;
+        for i in 1..=parts {
+            let to = edge_point(k, b, q, f64::from(i) / f64::from(parts))?;
+            let spare = if parts == 1 { 0.0 } else { 0.5 };
+            chords.push((from, to, REACH * size + spare * (to - from).length()));
+            from = to;
+        }
+    }
+    // the outline's sides and the walls `alone`, each a point of its plane and the direction into
+    // what it bounds
+    let [c0, c1, _, c3] = *corners;
+    let mut bounds = Vec::new();
+    for side in [c1 - c0, c3 - c0] {
+        bounds.extend([(c0, side), (c0 + side, -side)]);
+    }
+    bounds.extend(alone.iter().filter_map(|&i| walls.get(i).copied()));
+    Ok((0..walls.len())
+        .filter(|i| {
+            let Some(&(at, into)) = walls.get(*i) else {
+                return false;
+            };
+            alone.contains(i)
+                || chords.iter().any(|&(from, to, reach)| {
+                    let mut all = bounds.iter().copied().chain([(at, -into)]);
+                    let mut left = (0.0_f64, 1.0_f64);
+                    all.all(|(at, into)| {
+                        left = held((from, to), at, into, reach, left);
+                        left.0 <= left.1
+                    })
+                })
+        })
+        .collect())
+}
+
+/// What is left of the stretch `left` of the chord from its first end (0) to its second (1) on the
+/// side `into` of the plane through `at` square to it, or within `by` of that plane. Empty, the
+/// first number the greater, where nothing is.
+fn held(
+    (from, to): (Point3, Point3),
+    at: Point3,
+    into: Vec3,
+    by: f64,
+    left: (f64, f64),
+) -> (f64, f64) {
+    let slack = by * into.length();
+    let start = (from - at).dot(into) + slack;
+    let end = (to - at).dot(into) + slack;
+    let crossing = start / (start - end);
+    match (start < 0.0, end < 0.0) {
+        (true, true) => (1.0, 0.0),
+        (true, false) => (left.0.max(crossing), left.1),
+        (false, true) => (left.0, left.1.min(crossing)),
+        (false, false) => left,
+    }
+}
+
 /// The angle, in degrees, within which a curved face runs on smoothly from a wall.
 const SMOOTH_DEG: f64 = 0.1;
 
@@ -1969,11 +2063,16 @@ fn half_space_column(
         }
     }
     // (an edge that ends on an earlier round's foot keeps every wall: [`WallColumn::into_walls`])
-    let alone = if planes && convex && into_walls.is_empty() {
-        cut_off_by(k, b, f, up, &own_feet, picked, size)?
-    } else {
-        Vec::new()
-    };
+    let mut alone = Vec::new();
+    if planes && convex && into_walls.is_empty() {
+        alone = cut_off_by(k, b, f, up, &own_feet, picked, size)?;
+        if square && !alone.is_empty() {
+            alone = come_past(k, b, f, &own_feet, &alone, picked, &box_corners, size)?;
+        }
+        if alone.len() == own_feet.len() {
+            alone = Vec::new();
+        }
+    }
     let behind = (square && !alone.is_empty()).then_some(box_corners);
     Ok(Some(WallColumn {
         face: f,
