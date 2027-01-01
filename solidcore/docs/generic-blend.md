@@ -1075,7 +1075,8 @@ ball's sphere. Setback: the rounds stop short and a 2n-sided hole is filled.*
   lower size, and the part behind the plane stays as it was. Cut off by all the arm's walls, the blend
   also stayed under a thin arm and on the edge beyond it, which was not picked. A wall that the
   blend of one more rounded edge can come past is carried on with it (`come_past`: the front of a
-  rib that the plate's rim runs by). Where the blend's
+  rib that the plate's rim runs by), read from where that blend touches its two faces and from the
+  walls' planes, also below the face. Where the blend's
   end on that plane would reach past the arm, back to the edge beyond it or along the rounded
   edge to where the arm no longer is, the blend is refused, or, with no edge beyond the arm, cut
   off by all the walls. Beside an open run of planes and a straight edge, the edge on the part

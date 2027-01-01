@@ -1123,6 +1123,89 @@ fn round_comes_past(
     Ok(past)
 }
 
+/// How far past its end a blend of the straight edge `q` of face `f` runs on, where it touches the
+/// face at `contact` from the edge: `ends_of` are the edge's other end and that one. It ends on the
+/// line of the face's next edge there, a wall's foot or the face's own rim. None past an end where
+/// that line is square to the edge or leads back along it, and never more than [`REACH`] times
+/// `contact`'s length.
+fn runs_on(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    q: EdgeId,
+    ends_of: [VertexId; 2],
+    contact: Vec3,
+) -> Result<f64> {
+    let [far, v] = ends_of;
+    let at = vertex::point(b, v)?;
+    let along = (at - vertex::point(b, far)?).unitize()?;
+    let reach = contact.length();
+    let mut on = 0.0_f64;
+    for e in face4::edges(b, f, None, false, None)? {
+        if e == q {
+            continue;
+        }
+        let near = match ends(b, e)? {
+            Some([s, _]) if s == v => 1.0 / f64::from(SAMPLES),
+            Some([_, t]) if t == v => 1.0 - 1.0 / f64::from(SAMPLES),
+            _ => continue,
+        };
+        let next = edge_point(k, b, e, near)? - at;
+        let (beside, into) = (next.dot(along), next.dot(contact) / reach);
+        // (an edge in line with this one: no end to read there)
+        let past = if into.abs() <= 1e-9 * beside {
+            f64::INFINITY
+        } else {
+            reach * beside / into
+        };
+        on = on.max(past.min(REACH * reach));
+    }
+    Ok(on)
+}
+
+/// The edge `e` as chords from its start to its end, each with how far the edge can run beside it:
+/// one chord where it is straight, else [`SAMPLES`], each with twice what the edge is off its
+/// middle.
+fn chords(k: &Kernel, b: &Brep, e: EdgeId) -> Result<Vec<(Point3, Point3, f64)>> {
+    let parts = if straight(k, b, e)? { 1 } else { SAMPLES };
+    let at = |part: f64| edge_point(k, b, e, part / f64::from(parts));
+    let mut found = Vec::new();
+    let mut from = at(0.0)?;
+    for i in 0..parts {
+        let to = at(f64::from(i) + 1.0)?;
+        let middle = from + (to - from) * 0.5;
+        let beside = if parts == 1 {
+            0.0
+        } else {
+            2.0 * (at(f64::from(i) + 0.5)? - middle).length()
+        };
+        found.push((from, to, beside));
+        from = to;
+    }
+    Ok(found)
+}
+
+/// What is left of the stretch `left` of the chord from its first end (0) to its second (1) on the
+/// side `into` (a unit vector) of the plane through `at` square to it, or within `by` of that
+/// plane. Empty, the first number the greater, where nothing is.
+fn held(
+    (from, to): (Point3, Point3),
+    at: Point3,
+    into: Vec3,
+    by: f64,
+    left: (f64, f64),
+) -> (f64, f64) {
+    let start = (from - at).dot(into) + by;
+    let end = (to - at).dot(into) + by;
+    let crossing = start / (start - end);
+    match (start < 0.0, end < 0.0) {
+        (true, true) => (1.0, 0.0),
+        (true, false) => (left.0.max(crossing), left.1),
+        (false, true) => (left.0, left.1.min(crossing)),
+        (false, false) => left,
+    }
+}
+
 /// Not the fork's (T-7242): the open runs `feet` (each a foot and its wall) grouped
 /// into runs joined end to end at their vertices.
 fn runs(b: &Brep, feet: &[Foot]) -> Result<Vec<Vec<Foot>>> {
@@ -1661,23 +1744,90 @@ fn cut_off_by(
     Ok(alone.into_iter().map(|(i, _)| i).collect())
 }
 
-/// Not the fork's (SolidCraft #46298): `alone`, the walls of [`cut_off_by`], with every other wall in
-/// `feet` that the blend of one more picked edge of `f` can come past. Such an edge ends on none of
-/// the feet: the plate's rim in front of a rib, say, whose two sides the rim behind it ends on. Its
-/// blend stops at the rib's front, which the walls `alone` do not tell: cut off by those only, it
-/// would be undone in front of the rib too.
+/// Where the blend of a picked edge can take the part's material off: along a chord of the edge,
+/// from there toward either of its contacts, and as far as `around` to any side.
+struct Swath {
+    from: Point3,
+    to: Point3,
+    /// From the edge to the blend's contacts ([`contacts`]), which it lies between.
+    contacts: Vec<Vec3>,
+    around: f64,
+}
+
+impl Swath {
+    /// Whether the blend can come further than `tolerance` into what lies behind all the planes
+    /// `bounds`, each a point of it and the unit vector to that side. Each plane is asked by
+    /// itself, so that a blend just past where two of them meet can count too.
+    fn comes_into(&self, tolerance: f64, bounds: impl IntoIterator<Item = (Point3, Vec3)>) -> bool {
+        let mut left = (0.0, 1.0);
+        bounds.into_iter().all(|(at, into)| {
+            let toward = self.contacts.iter().map(|c| c.dot(into));
+            let by = self.around + toward.fold(0.0, f64::max) - tolerance;
+            left = held((self.from, self.to), at, into, by, left);
+            left.0 <= left.1
+        })
+    }
+}
+
+/// The [`Swath`]s of the blend of `size` of the edge `q`. A straight edge between two planes: one,
+/// to its contacts, and at either end as much longer as the blend runs on there ([`runs_on`]). Any
+/// other: [`REACH`] sizes round each of its [`chords`].
+fn swaths(k: &Kernel, b: &Brep, q: EdgeId, size: f64) -> Result<Vec<Swath>> {
+    let faces = edge::faces(b, q, None)?;
+    let flat = faces.iter().all(|&n| outward_plane(k, b, n).is_ok());
+    if let (&[f, other], Some([s, t]), true, true) =
+        (faces.as_slice(), ends(b, q)?, flat, straight(k, b, q)?)
+    {
+        let (_, up) = outward_plane(k, b, f)?;
+        if let Some(read) = contacts(k, b, f, up, q)? {
+            // a chamfer's contacts or a round's, whichever are further
+            let reach = size * read.of_round.max(1.0);
+            let contacts = vec![read.on_face * reach, read.on_other * reach];
+            let mut longer = [0.0_f64; 2];
+            for (on, ends_of) in longer.iter_mut().zip([[t, s], [s, t]]) {
+                for (&contact, n) in contacts.iter().zip([f, other]) {
+                    *on = on.max(runs_on(k, b, n, q, ends_of, contact)?);
+                }
+            }
+            let (from, to) = (vertex::point(b, s)?, vertex::point(b, t)?);
+            let along = (to - from).unitize()?;
+            let [before, after] = longer;
+            return Ok(vec![Swath {
+                from: from - along * before,
+                to: to + along * after,
+                contacts,
+                around: 0.0,
+            }]);
+        }
+    }
+    let round = |(from, to, beside): (Point3, Point3, f64)| Swath {
+        from,
+        to,
+        contacts: Vec::new(),
+        around: REACH * size + beside,
+    };
+    Ok(chords(k, b, q)?.into_iter().map(round).collect())
+}
+
+/// Not the fork's (SolidCraft #46298, #46350): `alone`, the walls of [`cut_off_by`], with as many
+/// of the others in `feet` as the blends of the other picked edges need. Such an edge ends on none
+/// of the feet: the plate's rim in front of a rib, say, whose two sides the rim behind it ends on.
+/// Its blend stops at the rib's front, which the walls `alone` do not tell: cut off by those only,
+/// it would be undone in front of the rib too, all of it or only the part furthest from the edge.
 ///
-/// A wall is among them where such an edge comes within [`REACH`] sizes of what lies within the
-/// column's outline `corners`, behind every wall of `alone` and in front of that wall. An edge that
-/// is not straight is read in [`SAMPLES`] chords, each with half its length to spare.
+/// A wall is left out where no such blend ([`Swath`]) comes into what is given back without it:
+/// what lies less than [`ABOVE`] sizes under the face (outward normal `up`) within the column's
+/// outline `corners`, behind every wall kept and in front of one left out. So what all the walls
+/// together leave of those blends, the walls kept leave too.
 ///
 /// # Errors
-/// The kernel's errors reading the edges' faces, vertices and curves.
+/// The kernel's errors reading the edges, their faces, vertices and curves.
 #[allow(clippy::too_many_arguments)]
 fn come_past(
     k: &Kernel,
     b: &Brep,
     f: FaceId,
+    up: Vec3,
     feet: &[OwnFoot],
     alone: &[usize],
     picked: &[EdgeId],
@@ -1685,73 +1835,46 @@ fn come_past(
     size: f64,
 ) -> Result<Vec<usize>> {
     let mut at_feet = Vec::new();
-    let mut walls = Vec::new();
     for foot in feet {
         at_feet.extend(ends(b, foot.edge)?.into_iter().flatten());
-        walls.push((foot.at, foot.into));
     }
-    // the chords of the other picked edges, each with how far its blend can reach from it
-    let mut chords = Vec::new();
+    let tolerance = vertex::corner::xsect_tol_3d_of_brep(k, b).max(1e-6 * size.max(1.0));
+    let mut blends = Vec::new();
     for &q in picked {
         let on_a_foot = ends(b, q)?.is_some_and(|at| at.iter().any(|v| at_feet.contains(v)));
-        if on_a_foot || !edge::faces(b, q, None)?.contains(&f) {
-            continue;
-        }
-        let parts = if straight(k, b, q)? { 1 } else { SAMPLES };
-        let mut from = edge_point(k, b, q, 0.0)?;
-        for i in 1..=parts {
-            let to = edge_point(k, b, q, f64::from(i) / f64::from(parts))?;
-            let spare = if parts == 1 { 0.0 } else { 0.5 };
-            chords.push((from, to, REACH * size + spare * (to - from).length()));
-            from = to;
+        if !(on_a_foot && edge::faces(b, q, None)?.contains(&f)) {
+            blends.extend(swaths(k, b, q, size)?);
         }
     }
-    // the outline's sides and the walls `alone`, each a point of its plane and the direction into
-    // what it bounds
     let [c0, c1, _, c3] = *corners;
-    let mut bounds = Vec::new();
+    let mut slab = vec![(c0, -up), (c0 - up * (ABOVE * size), up)];
     for side in [c1 - c0, c3 - c0] {
-        bounds.extend([(c0, side), (c0 + side, -side)]);
+        let into = side.unitize()?;
+        slab.extend([(c0, into), (c0 + side, -into)]);
     }
-    bounds.extend(alone.iter().filter_map(|&i| walls.get(i).copied()));
-    Ok((0..walls.len())
-        .filter(|i| {
-            let Some(&(at, into)) = walls.get(*i) else {
-                return false;
-            };
-            alone.contains(i)
-                || chords.iter().any(|&(from, to, reach)| {
-                    let mut all = bounds.iter().copied().chain([(at, -into)]);
-                    let mut left = (0.0_f64, 1.0_f64);
-                    all.all(|(at, into)| {
-                        left = held((from, to), at, into, reach, left);
-                        left.0 <= left.1
-                    })
-                })
+    let clear = |kept: &[usize]| {
+        let mut behind = slab.clone();
+        behind.extend(
+            kept.iter()
+                .filter_map(|&i| feet.get(i))
+                .map(|w| (w.at, w.into)),
+        );
+        let out = feet.iter().enumerate().filter(|(i, _)| !kept.contains(i));
+        let in_front: Vec<_> = out.map(|(_, w)| (w.at, -w.into)).collect();
+        !blends.iter().any(|blend| {
+            in_front.iter().any(|&left_out| {
+                blend.comes_into(tolerance, behind.iter().copied().chain([left_out]))
+            })
         })
-        .collect())
-}
-
-/// What is left of the stretch `left` of the chord from its first end (0) to its second (1) on the
-/// side `into` of the plane through `at` square to it, or within `by` of that plane. Empty, the
-/// first number the greater, where nothing is.
-fn held(
-    (from, to): (Point3, Point3),
-    at: Point3,
-    into: Vec3,
-    by: f64,
-    left: (f64, f64),
-) -> (f64, f64) {
-    let slack = by * into.length();
-    let start = (from - at).dot(into) + slack;
-    let end = (to - at).dot(into) + slack;
-    let crossing = start / (start - end);
-    match (start < 0.0, end < 0.0) {
-        (true, true) => (1.0, 0.0),
-        (true, false) => (left.0.max(crossing), left.1),
-        (false, true) => (left.0, left.1.min(crossing)),
-        (false, false) => left,
+    };
+    let mut kept: Vec<usize> = (0..feet.len()).collect();
+    for i in (0..feet.len()).filter(|i| !alone.contains(i)) {
+        let fewer: Vec<usize> = kept.iter().copied().filter(|&j| j != i).collect();
+        if clear(&fewer) {
+            kept = fewer;
+        }
     }
+    Ok(kept)
 }
 
 /// The angle, in degrees, within which a curved face runs on smoothly from a wall.
@@ -2066,8 +2189,9 @@ fn half_space_column(
     let mut alone = Vec::new();
     if planes && convex && into_walls.is_empty() {
         alone = cut_off_by(k, b, f, up, &own_feet, picked, size)?;
-        if square && !alone.is_empty() {
-            alone = come_past(k, b, f, &own_feet, &alone, picked, &box_corners, size)?;
+        if !alone.is_empty() {
+            let corners = &box_corners;
+            alone = come_past(k, b, f, up, &own_feet, &alone, picked, corners, size)?;
         }
         if alone.len() == own_feet.len() {
             alone = Vec::new();
