@@ -3488,6 +3488,37 @@ fn a_rib_drawn_into_an_upright_wall_leaves_no_crack_beside_it() {
     assert_eq!(names[0], names[1], "without Extend ends and with");
 }
 
+/// The same beside a step up in the floor, which a level line passes over: in one body, and where the
+/// rib joins the floor and a second body beside it. The floor is 10 high to x = 40, and the line at
+/// z = 20 from `start` to 60. Beside a second body that doesn't take part the rib is as it was: see
+/// `a_root_rib_stops_at_a_moved_part_that_does_not_take_part`.
+#[test]
+fn a_rib_over_a_step_in_the_floor_leaves_no_crack_beside_it() {
+    let mut wrong = Vec::new();
+    for (step, thick, start) in [(12.0, 4.0, 30.0), (15.0, 2.0, 30.0), (15.0, 4.0, 30.3), (18.0, 2.0, 30.3), (18.0, 4.0, 30.0)] {
+        for apart in [false, true] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10, "corner": [0, 0, 0], "body_name": "Floor"}));
+            let mut up = json!({"length": 40, "width": 30, "height": step, "corner": [40, 0, 0], "operation": "join"});
+            if apart {
+                up["operation"] = json!("new");
+                up["body_name"] = json!("Step");
+            }
+            run(&mut s, "solid.box", up);
+            run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 15, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "Rib"}));
+            run(&mut s, "sketch.line", json!({"points": [[start, 20], [60, 20]], "ids": ["top"]}));
+            run(&mut s, "sketch.finish", json!({}));
+            let before = volume(&mut s);
+            run(&mut s, "solid.rib", json!({"sketch": "Rib", "curves": ["top"], "thickness": thick}));
+            let (added, want) = (volume(&mut s) - before, thick * ((40.0 - start) * 10.0 + 20.0 * (20.0 - step)));
+            if (added - want).abs() >= 0.01 {
+                wrong.push(format!("step to {step}, {thick} thick, from {start}, two bodies {apart}: {added} against {want}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 10:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// The same beside a wall that is upright but for a little, with Extend ends or without: there the
 /// crack came from the corner at the wall's foot, cut off between two points of the line. Feet sharp,
 /// with a chamfer or with a round, the line falling, level or rising, drawn from the walls, from inside

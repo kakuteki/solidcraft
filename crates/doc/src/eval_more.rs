@@ -807,6 +807,8 @@ fn walls_before_fitting(
         Ok((mode, amount))
     };
     let ends = [read(*start_mode, start_offset)?, read(*end_mode, end_offset)?];
+    let participants = effective_participants(st, f);
+    let takes_part = |b: &ModelBody| participants.is_empty() || participants.iter().any(|name| name == "*" || name == &b.name);
     if let Some(growth) = growth {
         if *normal || *extend || *symmetric || !thickness_side.is_center() {
             return Err(DocError::Invalid(
@@ -823,12 +825,7 @@ fn walls_before_fitting(
         // A pattern or mirror copies the direction as well as the run. Resolve the
         // original reference once, before applying the placement to that vector.
         let direction = at.map_or(direction, |m| crate::apply_vector(m, direction));
-        let participants = effective_participants(st, f);
-        let supports: Vec<_> = to_next_bodies(st)
-            .into_iter()
-            .filter_map(|i| st.bodies.get(i))
-            .filter(|b| participants.is_empty() || participants.iter().any(|name| name == "*" || name == &b.name))
-            .collect();
+        let supports: Vec<_> = to_next_bodies(st).into_iter().filter_map(|i| st.bodies.get(i)).filter(|b| takes_part(b)).collect();
         return curves
             .iter()
             .map(|id| {
@@ -860,6 +857,7 @@ fn walls_before_fitting(
     } else {
         vec![ss.chain_order(curves).unwrap_or_else(|_| curves.clone())]
     };
+    let joins: Vec<bool> = st.bodies.iter().map(takes_part).collect();
     let mut tools = Vec::new();
     for (i, g) in groups.iter().enumerate() {
         let path = rib_path(st, &ss, g, ends, *extend, *normal && draft.angle != 0.0)?;
@@ -879,7 +877,7 @@ fn walls_before_fitting(
                 _ => None,
             };
             let draft = RibDraft { both_sides: narrows, ..draft };
-            let (wall, narrows) = rib_tool(st, &ss, g, t, depth, *flip, path, *whole_curves, *symmetric, thickness_side, draft)?;
+            let (wall, narrows) = rib_tool(st, &ss, g, t, depth, *flip, path, *whole_curves, *symmetric, thickness_side, draft, &joins)?;
             (wall, Some(WallSide::Narrows(narrows)))
         });
     }
@@ -1568,6 +1566,7 @@ impl<'p, 'b> RibStand<'p, 'b> {
 
 /// A rib wall: the band swept from the curves across the plane by `depth` (or to the body),
 /// `t` thick about the sketch plane. With the direction in the sketch it narrows in by default.
+/// `joins` tells for each body of `st` whether it takes part; the others only stop the wall.
 #[allow(clippy::too_many_arguments)]
 fn rib_tool(
     st: &ModelState,
@@ -1581,6 +1580,7 @@ fn rib_tool(
     symmetric: bool,
     thickness_side: crate::RibThicknessSide,
     draft: RibDraft,
+    joins: &[bool],
 ) -> Result<(Traced, Vec2)> {
     let (t_lo, t_hi) = thickness_side.bounds(t);
     let t_mid = 0.5 * (t_lo + t_hi);
@@ -1864,6 +1864,16 @@ fn rib_tool(
         }
         Ok(out)
     };
+    // Whether `q` is in a body that takes part, midway across the thickness.
+    let in_a_joined_body = |q: Vec2| -> Result<bool> {
+        let w = ss.plane.to_world(q) + normal * t_mid;
+        for (probe, takes_part) in probes.iter().zip(joins) {
+            if *takes_part && probe.contains(w)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
     // Where a step of the wall's far side goes, found at the curve's point `at`: a little on toward the
     // sample `end`, where the runs are the shorter ones, if the body is solid there across the whole
     // thickness, from as near the curve as the `short` run ends to as far as the `long` one goes. A
@@ -1960,9 +1970,11 @@ fn rib_tool(
             // Whether the line between the ends of the two samples' runs leaves the part: a crack of
             // air beside the wall. Not looked for in a lip thinner than the overlap, where the far side
             // would come down onto the curve; and where the rib was refused without the crack, it stays.
+            // Nor beside a body that doesn't take part: closing it takes the rib deeper into that one.
             let cracked = match steep {
                 Some((q0, h0)) if follow && held.is_none() && h.min(h0) >= 0.5 * overlap => {
-                    !joined((1.0, q0 + n * h0), (2.0, *q + n * h))? && !rib_step_off_the_edge()
+                    let (before, here) = (q0 + n * h0, *q + n * h);
+                    in_a_joined_body(if h < h0 { here } else { before })? && !joined((1.0, before), (2.0, here))? && !rib_step_off_the_edge()
                 }
                 _ => false,
             };
@@ -7230,7 +7242,8 @@ mod tests {
         let body = kernel::cylinder(Vec3::new(-2.0, -10.0, 0.0), Vec3::new(1.0, 0.0, 0.0), 5.0, 4.0).unwrap();
         st.bodies.push(ModelBody::new("Cylinder".into(), body, 2));
         let path = rib_path(&st, &ss, &["line".into()], [(RibEndMode::Auto, 0.0); 2], false, false).unwrap();
-        let rib = rib_tool(&st, &ss, &["line".into()], 8.0, None, false, path, false, false, crate::RibThicknessSide::Center, undrafted).unwrap();
+        let rib =
+            rib_tool(&st, &ss, &["line".into()], 8.0, None, false, path, false, false, crate::RibThicknessSide::Center, undrafted, &[true]).unwrap();
         let bounds = rib.0.body.exact_bounds().unwrap();
         assert!((bounds.min.y - (-7.5)).abs() < 1e-9, "{bounds:?}");
         assert_eq!(bounds.max.y, 3.0);
