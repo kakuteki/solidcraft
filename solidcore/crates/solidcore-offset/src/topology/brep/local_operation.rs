@@ -3130,6 +3130,14 @@ pub(super) fn refuse_unsound(
     if !added.is_empty() && validation::cover_rounding_gaps(k, b)? {
         (copy, found, added) = measure_result(k, b, input)?;
     }
+    if !added.is_empty() {
+        eprintln!("DBG gate: {added:?}");
+        for (i, line) in found.check.lines().iter().enumerate() {
+            if i < 14 {
+                eprintln!("DBG   {line:?}");
+            }
+        }
+    }
     let what = if let Some(&(class, _)) = added.first() {
         Unsoundness::Check {
             failures: added.iter().fold(0, |n, &(_, more)| n.saturating_add(more)),
