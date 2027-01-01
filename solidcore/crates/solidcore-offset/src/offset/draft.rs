@@ -411,7 +411,7 @@ fn build_extrusion_wall(
     // the wall still certifies: with the joints' points where the offset has them, on the
     // section (#46283), else with those moved too; otherwise the rows as built
     let mut candidates = Vec::new();
-    for smoothed in [smooth_beside_joints, smooth_joints] {
+    for smoothed in [smooth_joints, smooth_beside_joints] {
         let mut smooth = rows.clone();
         if smoothed(&mut smooth, ga.u_knots(), ga.degrees().0, row_target) {
             candidates.push(smooth);
