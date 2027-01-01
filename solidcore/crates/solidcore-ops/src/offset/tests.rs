@@ -6013,160 +6013,93 @@ fn wrong_rim(b: &Body, r: f64, t: f64, first: usize) -> Option<String> {
     (!right).then(|| format!("{count} pieces, {v}, not {want} (flat {flat}), {failures} failures"))
 }
 
-/// The faces of the dome of the pin `b` of radius `r` on one side (`side` 1 or -1) of the upright
-/// plane at `degrees`, `off` beside the axis.
-#[allow(clippy::disallowed_methods)] // the test's own input, not ops geometry
-fn open_side(b: &Body, o: &Order, r: f64, degrees: f64, off: f64, side: f64) -> Vec<usize> {
-    let (s, c) = det::sin_cos(degrees * PI / 180.0);
-    let dome = past_the_side(b, o);
-    let mut open = Vec::new();
-    for lift in [10.0, 50.0, 80.0] {
-        for step in 0..72 {
-            let (sl, cl) = det::sin_cos(lift * PI / 180.0);
-            let (sa, ca) = det::sin_cos((f64::from(step) * 5.0 + 1.3) * PI / 180.0);
-            let p = [r * cl * ca, r * cl * sa, 10.0 + r * sl];
-            if side * (-s * p[0] + c * p[1] - off) < 1e-3 {
-                continue;
-            }
-            for &f in &dome {
-                if b.face_distances(o, f, &[p]).unwrap()[0].is_some_and(|d| d < 1e-9)
-                    && !open.contains(&f)
-                {
-                    open.push(f);
-                }
-            }
-        }
-    }
-    open
-}
-
-/// The pin of radius `r` shelled `t` with the dome open where w . n > off / r for the direction w
-/// from the ball's centre: the volume with the rim kept, and with it cut off flat.
-#[allow(clippy::disallowed_methods)]
-fn half_open_by_hand(r: f64, t: f64, off: f64) -> [f64; 2] {
-    let q = r - t;
-    let closed = PI * (r * r * 10.0 + 2.0 * r.powi(3) / 3.0)
-        - PI * (q * q * (10.0 - t) + 2.0 * q.powi(3) / 3.0);
-    let (mut keep, mut flat) = (0.0, 0.0);
-    let n = 200_000;
-    let d = PI / 2.0 / f64::from(n);
-    for i in 0..n {
-        let s = ((f64::from(i) + 0.5) * d).sin();
-        let w = 2.0 * (off / (r * s)).clamp(-1.0, 1.0).acos();
-        keep += w * s * ((q / s).min(r).powi(3) - q.powi(3)) / 3.0;
-        flat += w * s * (r.powi(3) - q.powi(3)) / 3.0;
-    }
-    [closed - keep * d, closed - flat * d]
-}
-
 #[test]
 fn probe_46125() {
     all_fixes();
     let mut lines = Vec::new();
-    let mut go = |what: &str, want: [f64; 2], make: &dyn Fn() -> (Body, Vec<usize>, f64)| {
-        for fixed in [false, true] {
-            if fixed {
-                std::env::set_var("R46125", "1");
-            } else {
-                std::env::remove_var("R46125");
+    let mut go =
+        |what: &str, ways: &[&str], want: [f64; 2], make: &dyn Fn() -> (Body, Vec<usize>, f64)| {
+            for &way in ways {
+                std::env::set_var("R46125", way);
+                eprintln!("== {what}, way {way}");
+                let (b, open, t) = make();
+                let o = order(&b);
+                let line = match shell(&b, &o, &open, -t) {
+                    Err(e) => format!("refused: {e:?}"),
+                    Ok(_) => {
+                        let (v, n) = (
+                            volume(&b),
+                            b.check(crate::CheckLevel::All).unwrap().failures,
+                        );
+                        let tag = if rel(v, want[0]) < 1e-9 {
+                            "RIGHT"
+                        } else if rel(v, want[1]) < 1e-6 {
+                            "flat"
+                        } else {
+                            "OTHER"
+                        };
+                        format!(
+                            "{tag} {v:.9}, {} faces, {n} failures, manifold {}",
+                            b.counts().unwrap()[0],
+                            b.is_manifold_solid().unwrap()
+                        )
+                    }
+                };
+                lines.push(format!(
+                    "{what} | open {} | kept {:.6} flat {:.6} | way {way}: {line}",
+                    open.len(),
+                    want[0],
+                    want[1]
+                ));
             }
-            eprintln!("== {what}, fixed {fixed}");
-            let (b, open, t) = make();
-            let o = order(&b);
-            let line = match shell(&b, &o, &open, -t) {
-                Err(e) => format!("refused: {e:?}"),
-                Ok(_) => {
-                    let (v, n) = (
-                        volume(&b),
-                        b.check(crate::CheckLevel::All).unwrap().failures,
-                    );
-                    let tag = if rel(v, want[0]) < 1e-6 {
-                        "RIGHT"
-                    } else if rel(v, want[1]) < 1e-6 {
-                        "flat"
-                    } else {
-                        "OTHER"
-                    };
-                    format!(
-                        "{tag} {v:.6}, {} faces, {n} failures, manifold {}",
-                        b.counts().unwrap()[0],
-                        b.is_manifold_solid().unwrap()
-                    )
-                }
-            };
-            lines.push(format!(
-                "{what} | open {} | kept {:.6} flat {:.6} | fixed {fixed}: {line}",
-                open.len(),
-                want[0],
-                want[1]
-            ));
-        }
+        };
+    let by_hand = |t: f64, part: f64| {
+        let (kept, flat) = part_open(4.0, t, part * PI / 180.0);
+        [kept, flat]
     };
-    let mut cases = Vec::new();
-    for degrees in [0.0, 20.0, 45.0, 90.0, 135.0] {
-        for side in [1.0, -1.0] {
-            for t in [1.0, 2.5] {
-                cases.push((4.0, t, 35.1, degrees, 0.0, side, false));
-            }
-        }
-    }
-    for (t, degrees, side) in [
-        (2.0, 0.0, 1.0),
-        (2.0, 10.0, 1.0),
-        (2.0, 30.0, 1.0),
-        (2.0, 30.0, -1.0),
-        (0.8, 30.0, 1.0),
-        (3.4, 45.0, 1.0),
-        (3.5, 45.0, 1.0),
+    // the half in two pieces, one on each side of the ball's own seam
+    for (degrees, wall_too) in [
+        (20.0, false),
+        (45.0, false),
+        (90.0, false),
+        (135.0, false),
+        (60.0, true),
     ] {
-        cases.push((7.0, t, 35.1, degrees, 0.0, side, false));
-    }
-    for (t, degrees, off, side) in [
-        (1.0, 45.0, 0.1, 1.0),
-        (1.0, 45.0, 0.2, 1.0),
-        (1.0, 45.0, 0.3, 1.0),
-        (1.0, 45.0, 0.5, 1.0),
-        (1.0, 45.0, 0.1, -1.0),
-        (1.0, 100.0, 0.5, 1.0),
-        (1.0, 100.0, 0.5, -1.0),
-        (2.5, 45.0, 0.5, 1.0),
-        (2.5, 45.0, 0.5, -1.0),
-    ] {
-        cases.push((4.0, t, 35.1, degrees, off, side, false));
-    }
-    // the side wall split by the same plane
-    for side in [1.0, -1.0] {
         for t in [1.0, 2.5] {
-            cases.push((4.0, t, 35.1, 60.0, 0.0, side, true));
+            let what = format!("half from {} t {t} wall split {wall_too}", degrees + 180.0);
+            go(&what, &["apart", "1"], by_hand(t, 180.0), &|| {
+                let mut b = turned_pin(4.0, 35.1);
+                if wall_too {
+                    let (_, [c, s, _], _) = upright_plane(degrees + 200.0, 0.0);
+                    b = split_by_plane(&b, [4.0 * c, 4.0 * s, 5.0], upright_plane(degrees, 0.0));
+                }
+                let b = read_back(&dome_split(b, upright_plane(degrees, 0.0)));
+                let open = dome_between(&b, &order(&b), 4.0, degrees + 180.0, degrees + 360.0);
+                (b, open, t)
+            });
         }
     }
-    for (r, t, turn, degrees, off, side, wall_too) in cases {
-        let what = format!(
-            "r {r} t {t} turn {turn} at {degrees} off {off} side {side} wall split {wall_too}"
-        );
-        go(&what, half_open_by_hand(r, t, off * side), &|| {
-            let mut b = turned_pin(r, turn);
-            if wall_too {
-                let (_, [c, s, _], _) = upright_plane(degrees + 20.0, 0.0);
-                b = split_by_plane(&b, [r * c, r * s, 5.0], upright_plane(degrees, off));
+    for degrees in [45.0, 20.0] {
+        for t in [1.0, 2.5] {
+            for quarters in [1, 3] {
+                for first in 0..4 {
+                    let from = degrees + 90.0 * f64::from(first);
+                    let part = 90.0 * f64::from(quarters);
+                    let ways: &[&str] = if quarters == 1 {
+                        &["1"]
+                    } else {
+                        &["apart", "1"]
+                    };
+                    let what = format!("split at {degrees}: {part} from {from} t {t}");
+                    go(&what, ways, by_hand(t, part), &|| {
+                        let split = dome_split(turned_pin(4.0, 35.1), upright_plane(degrees, 0.0));
+                        let b = read_back(&dome_split(split, upright_plane(degrees + 90.0, 0.0)));
+                        let open = dome_between(&b, &order(&b), 4.0, from, from + part);
+                        (b, open, t)
+                    });
+                }
             }
-            let b = read_back(&dome_split(b, upright_plane(degrees, off)));
-            let open = open_side(&b, &order(&b), r, degrees, off, side);
-            (b, open, t)
-        });
-    }
-    // solidcraft#46126: a bore whose wall reaches over the top, both halves open
-    for split in [true, false] {
-        go(&format!("bore, split {split}"), [515.335, 443.464], &|| {
-            let bore = make_cylinder([1.060_66, -1.060_66, 9.0], 0.5, 9.0).unwrap();
-            let mut b = less(turned_pin(5.0, 35.1), bore);
-            if split {
-                b = dome_split(b, upright_plane(80.0, 0.0));
-            }
-            let b = read_back(&b);
-            let open = on_the_dome(&b, &order(&b));
-            (b, open, 1.2)
-        });
+        }
     }
     eprintln!("RESULTS");
     for line in lines {
@@ -6365,6 +6298,223 @@ fn a_random_dome_shells_the_same_whole_and_split() {
         wrong.len(),
         wrong.join("\n")
     );
+}
+
+/// The faces of the dome of the pin `b`, of radius `r`, between the angles `from` and `to`.
+#[allow(clippy::disallowed_methods)] // the test's own input, not ops geometry
+fn dome_between(b: &Body, o: &Order, r: f64, from: f64, to: f64) -> Vec<usize> {
+    let dome = past_the_side(b, o);
+    let mut open = Vec::new();
+    for lift in [10.0, 50.0, 80.0] {
+        for step in 0..24 {
+            let at = from + (to - from) * (f64::from(step) + 0.5) / 24.0;
+            let (sl, cl) = det::sin_cos(lift * PI / 180.0);
+            let (sa, ca) = det::sin_cos(at * PI / 180.0);
+            let p = [r * cl * ca, r * cl * sa, 10.0 + r * sl];
+            for &f in &dome {
+                let on = b.face_distances(o, f, &[p]).unwrap()[0].is_some_and(|d| d < 1e-9);
+                if on && !open.contains(&f) {
+                    open.push(f);
+                }
+            }
+        }
+    }
+    open
+}
+
+/// The pin of radius `r` shelled `t` inward with the part of its dome between two upright planes
+/// through the axis, `part` radians apart, open: with the rim there kept up to where the side's
+/// offset meets the ball, and with it cut off flat where the dome begins.
+///
+/// Closed, the hollow is the pin moved in by `t`. Opening the part takes away the wall of the dome
+/// over it, `part (r^3 - (r - t)^3) / 3`; of that the ball outside the side's offset stays, up to
+/// h = sqrt(r^2 - (r - t)^2) above the edge, `part h^3 / 3`. The steps beside the part lie in the
+/// two planes.
+#[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
+fn part_open(r: f64, t: f64, part: f64) -> (f64, f64) {
+    let inner = r - t;
+    let h = (r * r - inner * inner).sqrt();
+    let pin = |r: f64, high: f64| PI * r * r * high + 2.0 * PI * r.powi(3) / 3.0;
+    let flat = pin(r, 10.0) - pin(inner, 10.0 - t) - part * (r.powi(3) - inner.powi(3)) / 3.0;
+    (flat + part * h.powi(3) / 3.0, flat)
+}
+
+/// What is wrong with the pin `b` of radius `r` shelled `t` inward and open at its dome between
+/// the angles `from` and `to` ([`part_open`]); `None` where it keeps its rim.
+fn wrong_part_of_a_rim(b: &Body, r: f64, t: f64, (from, to): (f64, f64)) -> Option<String> {
+    let o = order(b);
+    let open = dome_between(b, &o, r, from, to);
+    let (want, flat) = part_open(r, t, (to - from) * PI / 180.0);
+    if let Err(e) = shell(b, &o, &open, -t) {
+        return Some(format!("{} faces, refused: {e:?}", open.len()));
+    }
+    let failures = b.check(crate::CheckLevel::All).unwrap().failures;
+    let v = volume(b);
+    let right = b.is_manifold_solid().unwrap() && failures == 0 && rel(v, want) < 1e-9;
+    (!right).then(|| {
+        let count = open.len();
+        format!("{count} faces, {v}, not {want} (flat {flat}), {failures} failures")
+    })
+}
+
+/// A dome split into halves, one of them open and the other closed (#46125): the open half keeps
+/// its rim, whichever way it faces and however thick the wall is. It was cut off flat from half the
+/// radius on, where the inner wall meets the ball as far from the edge as the top of the dome is;
+/// and at any wall where the seam of the side, here at 35.1 degrees, parted the edge of the open
+/// half, as the split's other end then counted as in the way.
+#[test]
+fn one_open_half_of_a_split_dome_keeps_its_rim() {
+    all_fixes();
+    let mut cases = Vec::new();
+    for (r, walls) in [
+        (4.0, vec![1.9, 1.99, 2.0, 2.01, 2.5, 3.0]),
+        (5.0, vec![2.4, 2.49, 2.5, 2.6]),
+        (7.0, vec![0.8, 2.0, 3.4, 3.5]),
+        (10.0, vec![4.9, 5.0, 6.0]),
+    ] {
+        for t in walls {
+            for degrees in [45.0, 225.0] {
+                cases.push((r, t, 35.1, degrees));
+            }
+        }
+    }
+    for turn in [0.0, 35.1, 200.0] {
+        for degrees in [0.0, 10.0, 20.0, 30.0, 60.0, 90.0, 135.0] {
+            for from in [degrees, degrees + 180.0] {
+                cases.push((7.0, 2.0, turn, from));
+                cases.push((7.0, 4.0, turn, from));
+            }
+        }
+    }
+    cases.push((7.0, 0.8, 35.1, 30.0));
+    let tried = 2 * cases.len();
+    let mut wrong = Vec::new();
+    for (r, t, turn, from) in cases {
+        for read in [true, false] {
+            let mut b = dome_split(turned_pin(r, turn), upright_plane(from, 0.0));
+            if read {
+                b = read_back(&b);
+            }
+            if let Some(what) = wrong_part_of_a_rim(&b, r, t, (from, from + 180.0)) {
+                wrong.push(format!(
+                    "r {r} wall {t}, side turned {turn}, open from {from}, read back {read}: {what}"
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {tried}:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// A dome split into quarters, one or three of them open, and one split by the plane that splits
+/// the side wall too, one half open (#46125). A quarter's rim was cut off flat or not by how the
+/// split lay to the axes: the nearest way to the top was measured from the box about its edge.
+#[test]
+fn open_quarters_of_a_dome_and_a_half_above_a_split_wall_keep_their_rim() {
+    all_fixes();
+    let mut wrong = Vec::new();
+    let mut tried = 0;
+    for (degrees, t) in [(45.0, 1.0), (45.0, 2.5), (20.0, 1.0), (20.0, 2.5)] {
+        for first in 0..4 {
+            for quarters in [1, 3] {
+                let split = dome_split(turned_pin(4.0, 35.1), upright_plane(degrees, 0.0));
+                let b = read_back(&dome_split(split, upright_plane(degrees + 90.0, 0.0)));
+                let from = degrees + 90.0 * f64::from(first);
+                tried += 1;
+                let part = (from, from + 90.0 * f64::from(quarters));
+                if let Some(what) = wrong_part_of_a_rim(&b, 4.0, t, part) {
+                    wrong.push(format!("open {part:?}, wall {t}: {what}"));
+                }
+            }
+        }
+        for from in [degrees, degrees + 180.0] {
+            let (_, [c, s, _], _) = upright_plane(from + 20.0, 0.0);
+            let b = split_by_plane(
+                &turned_pin(4.0, 35.1),
+                [4.0 * c, 4.0 * s, 5.0],
+                upright_plane(degrees, 0.0),
+            );
+            let b = read_back(&dome_split(b, upright_plane(degrees, 0.0)));
+            tried += 1;
+            if let Some(what) = wrong_part_of_a_rim(&b, 4.0, t, (from, from + 180.0)) {
+                wrong.push(format!(
+                    "wall split too, open from {from}, wall {t}: {what}"
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {tried}:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// Pins of random size, turned at random, their dome split through the axis at a random angle and
+/// open at one half, with walls from a tenth to nine tenths of the radius (#46125).
+#[test]
+fn one_half_of_a_random_dome_keeps_its_rim() {
+    all_fixes();
+    let mut state = 0xd1b5_4a32_d192_ed03_u64;
+    let mut next = |low: f64, high: f64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        low + (high - low) * f64::from((state >> 32) as u32) / f64::from(u32::MAX)
+    };
+    let mut wrong = Vec::new();
+    for i in 0..40 {
+        let (r, turn, from) = (next(2.0, 9.0), next(0.0, 360.0), next(0.0, 360.0));
+        let t = r * next(0.1, 0.9);
+        let b = read_back(&dome_split(turned_pin(r, turn), upright_plane(from, 0.0)));
+        if let Some(what) = wrong_part_of_a_rim(&b, r, t, (from, from + 180.0)) {
+            wrong.push(format!(
+                "{i}: r {r}, wall {t}, side turned {turn}, open from {from}: {what}"
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of 40:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// The dome cut off flat at z = 11.5, below where the inner wall would meet it (z = 12.65), and its
+/// band split at 45 degrees, one half of the band open and the flat closed: the split ends short of
+/// the meeting, so the rim is bridged as with the whole band open (#46125).
+///
+/// Of the pin within r 4 the ball leaves pi (16 a - a^3 / 3) between z = 10 and 10 + a. Closed, the
+/// hollow is the cylinder r 3 from z = 1 to 10 and the ball r 3 above it up to z = 10.5; with the
+/// whole band open it is that cylinder and the ball r 4 up to 10.5. Half of the band is half of each.
+#[test]
+fn an_open_half_of_a_band_below_the_meeting_is_still_bridged() {
+    all_fixes();
+    let ball = |r: f64, a: f64| PI * (r * r * a - a * a * a / 3.0);
+    let pin = PI * 160.0 + ball(4.0, 1.5);
+    let want = pin - PI * 81.0 - (ball(3.0, 0.5) + ball(4.0, 0.5)) / 2.0;
+    for from in [45.0, 225.0] {
+        let top = make_box([-6.0, -6.0, 11.5], [12.0, 12.0, 6.0]).unwrap();
+        let b = dome_split(less(turned_pin(4.0, 35.1), top), upright_plane(45.0, 0.0));
+        let o = order(&b);
+        let (s, c) = det::sin_cos((from + 90.0) * PI / 180.0);
+        let (sl, cl) = det::sin_cos(10.0 * PI / 180.0);
+        let open = through(&b, &o, [4.0 * cl * c, 4.0 * cl * s, 10.0 + 4.0 * sl]);
+        shell(&b, &o, &[open], -1.0).unwrap_or_else(|e| panic!("open from {from}: {e:?}"));
+        assert!(b.is_manifold_solid().unwrap(), "{from}");
+        assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0);
+        assert!(
+            rel(volume(&b), want) < 1e-9,
+            "open from {from}: {} {want}",
+            volume(&b)
+        );
+    }
 }
 
 /// The capsule's dome split at z = 11 and cut off flat at z = 12, shelled 1 inward and open at
