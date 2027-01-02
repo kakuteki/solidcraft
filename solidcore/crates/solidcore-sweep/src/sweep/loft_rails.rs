@@ -3590,9 +3590,10 @@ mod tests {
     /// same parameters.
     ///
     /// The arcs are of one, two and three spans, so the stations between nine have joints that are
-    /// inside some of the sections' arcs and between two spans of others. Every station keeps its
-    /// ends on the straight lines through the sections' (it would leave its neighbour if the
-    /// weights there differed) and is tangent to itself at the joints, as every arc is.
+    /// inside some of the sections' arcs and between two spans of others. Every station is tangent
+    /// to itself at the joints, as every arc is (with the arcs' drawn weights it would bend there
+    /// by up to 0.004 radians), and ends on the straight lines through the sections' ends, with
+    /// the weight 1.
     #[test]
     fn nine_arcs_keep_their_own_weights_and_their_stations_stay_smooth() {
         let arcs: Vec<Curve> = (0..9)
@@ -3647,7 +3648,8 @@ mod tests {
     }
 
     /// Two curves of degree 9 and of different weights have a product of degree 18 too. Between
-    /// them the loft goes straight, from the first curve as it was drawn to the second.
+    /// them the loft goes straight, from the first curve as it was drawn to the second. They were
+    /// drawn with weights of 1.5 and 3 at one end; both get 1 there, as at the other.
     #[test]
     fn two_curves_of_their_own_weights_are_blended_from_one_to_the_other() {
         let curve = |rise: f64, z: f64| {
@@ -3666,6 +3668,12 @@ mod tests {
         let ends = [curve(0.5, 0.0), curve(2.0, 10.0)];
         let given: [&[&Curve]; 2] = [&[&ends[0]], &[&ends[1]]];
         let sections = paired_sections(&given, "unpaired", Ok(())).unwrap();
+        for section in &sections {
+            let weights = section[0].0.weights.as_ref().unwrap();
+            for w in [weights.first(), weights.last()] {
+                assert!((w.unwrap() - 1.0).abs() < 1e-14, "{w:?}");
+            }
+        }
         for (v, end) in [(0.0, &ends[0]), (1.0, &ends[1])] {
             let station = blend(&sections, &[], v).unwrap();
             let drawn = Plain::of(end).unwrap().nurb().unwrap();
