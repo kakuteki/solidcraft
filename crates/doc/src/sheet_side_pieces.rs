@@ -7,6 +7,7 @@
 //! of the base flange `F2` draws, so a piece's edge has the same name with the piece's line.
 
 use cad_values::Vec3;
+use solidcraft_geom::prelude::*;
 
 use crate::{Document, Feature, FeatureKind, FlangeEdge, ModelState, Position};
 
