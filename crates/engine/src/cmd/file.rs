@@ -2038,28 +2038,26 @@ pub(super) fn settle_opened_imports(opened: &mut Session, stop: &solidcraft_kern
 /// [`settle_opened_imports`], with what the open's reply says of a check it does not answer with:
 /// one left running, or one that was cancelled.
 fn opened_imports_note(opened: &mut Session, stop: &solidcraft_kernel::Stop) -> Option<&'static str> {
-    let mut cancelled: Vec<u64> = Vec::new();
+    let mut cancelled = false;
     loop {
         // All of them, not only those that still run: one may have been cancelled before this wait.
-        let reports = opened.model.results.iter().filter_map(|r| Some((r.id, r.import_report.as_ref()?)));
-        let checks: Vec<_> = reports.map(|(id, report)| (id, report.checks.clone())).collect();
-        let ended = checks.iter().all(|(id, checks)| {
+        let reports = opened.model.results.iter().filter_map(|r| r.import_report.as_ref());
+        let checks: Vec<_> = reports.map(|report| report.checks.clone()).collect();
+        let ended = checks.iter().all(|checks| {
             let end = checks.wait_until(|| stop.is_stopped() || solidcraft_doc::progress::cancelled());
-            if matches!(end, solidcraft_kernel::ImportCheckWait::Cancelled) {
-                cancelled.push(*id);
-            }
+            cancelled |= matches!(end, solidcraft_kernel::ImportCheckWait::Cancelled);
             !matches!(end, solidcraft_kernel::ImportCheckWait::Stopped)
         });
         if !ended {
             return Some(IMPORT_CHECK_WAIT_STOPPED);
         }
         if opened.model.settle_import_checks() {
+            // An import whose check was cancelled is checked again here.
+            cancelled = false;
             opened.model.evaluate_shared(&opened.doc);
-            // One whose file was read again is checked again; one taken as kept is still stale.
-            cancelled.retain(|id| opened.model.result(*id).is_some_and(|r| r.stale));
         }
         if !opened.model.checking_imports() {
-            return (!cancelled.is_empty()).then_some(IMPORT_CHECK_CANCELLED);
+            return cancelled.then_some(IMPORT_CHECK_CANCELLED);
         }
     }
 }
