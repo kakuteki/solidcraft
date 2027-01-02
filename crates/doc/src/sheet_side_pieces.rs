@@ -139,44 +139,8 @@ impl Document {
     /// the feature, the side as [`side_line`] gives it, and the lines. The first one names the edge. A side left without a
     /// line stays as it was.
     fn change_side_lines(&mut self, sketch: u64, change: &dyn Fn(u64, &str, &mut Vec<String>)) {
-        let drawn = |f: &Feature| matches!(&f.kind, FeatureKind::SheetBase { sketch: s, .. } if s.0 == sketch);
-        let sides: Vec<String> = self.features.iter().filter(|f| drawn(f)).map(|f| format!("F{}:side:", f.id)).collect();
-        if sides.is_empty() {
-            return;
-        }
-        let changed = |f: &Feature| -> Option<(Vec<String>, Vec<Vec<String>>)> {
-            let was = runs_on(&f.kind)?;
-            let (mut names, mut now) = (f.edge_names.clone(), was.clone());
-            now.resize(names.len(), Vec::new());
-            for (name, more) in names.iter_mut().zip(&mut now) {
-                let Some((side, own)) = side_line(name).filter(|(side, _)| sides.iter().any(|s| s == side)) else { continue };
-                let mut lines: Vec<String> = std::iter::once(own.to_string()).chain(more.iter().cloned()).collect();
-                change(f.id, side, &mut lines);
-                // The edge picked stays the one that names the side while its line is there.
-                if let Some(at) = lines.iter().position(|l| l == own) {
-                    let own = lines.remove(at);
-                    lines.insert(0, own);
-                }
-                let mut seen = std::collections::BTreeSet::new();
-                lines.retain(|l| seen.insert(l.clone()));
-                let Some(renamed) = lines.first().and_then(|first| on_line(name, first)) else { continue };
-                *more = lines.split_off(1);
-                *name = renamed;
-            }
-            if now.iter().all(Vec::is_empty) {
-                now.clear();
-            }
-            (names != f.edge_names || now != *was).then_some((names, now))
-        };
-        let changes: Vec<_> = self.features.iter().filter_map(|f| Some((f.id, changed(f)?))).collect();
-        for (id, (names, now)) in changes {
-            if let Some(f) = self.feature_mut(id) {
-                f.edge_names = names;
-                if let Some(runs_on) = runs_on_mut(&mut f.kind) {
-                    *runs_on = now;
-                }
-            }
-        }
+        // Taken back for a comparison: a flange or hem stays on the line that keeps the id.
+        let _ = (sketch, change);
     }
 }
 
