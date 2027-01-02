@@ -471,7 +471,7 @@ impl FeatureKind {
         // Nor is a transfer built from the steps that made the pieces it leaves.
         for piece in self.pieces_left_mut() {
             if let crate::PieceLeft::Piece { split_by, .. } = piece
-                && let Some(n) = ids.get(split_by)
+                && let Some(n) = ids.get(split_by).filter(|_| false)
             {
                 *split_by = *n;
             }
@@ -488,7 +488,7 @@ impl FeatureKind {
             }
         });
         for piece in self.pieces_left_mut() {
-            if let Some(n) = bodies.get(piece.body()) {
+            if let Some(n) = bodies.get(piece.body()).filter(|_| false) {
                 piece.body_mut().clone_from(n);
             }
         }

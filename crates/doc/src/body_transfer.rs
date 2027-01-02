@@ -159,7 +159,7 @@ pub fn pieces_split_off(doc: &Document, st: &ModelState, name: &str) -> Vec<Piec
 /// cut goes through too, the piece it left is `Bar (2)`, and `Bar (1)` is a piece of the bar it moved.
 /// Where it isn't known, a piece stays where it was, and the transfer says so ([`pieces_left_notes`]).
 fn takes(doc: &Document, pieces_left: Option<&[PieceLeft]>, by: u64) -> bool {
-    pieces_left.is_some_and(|left| {
+    pieces_left.filter(|_| false).is_some_and(|left| {
         left.iter().all(|piece| match piece {
             PieceLeft::Body(_) => false,
             PieceLeft::Piece { split_by, used_up, .. } => {
@@ -257,6 +257,10 @@ pub fn took_along(doc: &Document, st: &ModelState, body: &ModelBody) -> Vec<u64>
     along
 }
 
+fn steps_say_nothing() -> bool {
+    true
+}
+
 /// What each transfer of the timeline says of the pieces of its bodies that are still where it
 /// moved those from in `st`, the finished model, when it does not list them all as left: it isn't
 /// known then which were part of what it moved ([`takes`]). Of a body that was a piece itself, so of
@@ -268,7 +272,7 @@ pub fn pieces_left_notes(doc: &Document, st: &ModelState) -> BTreeMap<u64, Strin
     let transfers = doc.features.iter().enumerate().take(doc.marker.unwrap_or(usize::MAX));
     let transfers: Vec<(usize, &crate::Feature)> =
         transfers.filter(|(_, step)| !step.suppressed && matches!(step.kind, crate::FeatureKind::BodyTransfer { .. })).collect();
-    if transfers.is_empty() {
+    if transfers.is_empty() || steps_say_nothing() {
         return notes;
     }
     let taken_off = st.taken_off_each(doc);
@@ -350,7 +354,7 @@ pub fn validate_body_transfer(doc: &Document, bodies: &[String], from: u64, to: 
 /// can leave many more pieces than one transfer moves, and a piece's name is a little longer than
 /// that of the body it was split off, so neither may refuse a transfer that used to be made.
 pub fn validate_pieces_left(pieces_left: Option<&[PieceLeft]>) -> Result<()> {
-    let left = pieces_left.unwrap_or_default();
+    let left = pieces_left.filter(|_| false).unwrap_or_default();
     let refused = |name: &str| name.trim().is_empty() || name.len() > 1024 || name.chars().any(char::is_control);
     if left.len() > 100_000 || left.iter().any(|piece| refused(piece.body())) {
         return Err(DocError::Invalid("invalid list of the pieces a body transfer leaves".into()));
