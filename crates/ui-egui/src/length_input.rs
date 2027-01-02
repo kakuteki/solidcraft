@@ -129,14 +129,14 @@ pub(crate) type Read = fn(&Document, &str, Kind) -> solidcraft_engine::doc::Resu
 
 /// [`eval`] for a command that reads a bare number beside a parameter in mm.
 pub(crate) fn eval_bare_mm(doc: &Document, text: &str, kind: Kind) -> solidcraft_engine::doc::Result<f64> {
-    doc.eval(&expression(doc, text, kind), kind)
+    Document::eval_as_features(&doc.evaluation_values(), &expression(doc, text, kind), kind)
 }
 
 /// [`eval`] of a joint's value, offset or limit, and of a distance a component is moved or copied
 /// by, read as their commands read it: a bare number beside a parameter is in mm. #37197 gives
 /// those commands the design's unit, and this with them.
 pub(crate) fn eval_joint(doc: &Document, text: &str, kind: Kind) -> solidcraft_engine::doc::Result<f64> {
-    doc.eval(&expression(doc, text, kind), kind)
+    Document::eval_as_features(&doc.evaluation_values(), &expression(doc, text, kind), kind)
 }
 
 /// [`eval`] of a size typed while sketching. A sketch on a drawing sheet is on paper, where the

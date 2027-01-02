@@ -101,10 +101,8 @@ fn offset_text(refs: &Refs, k: usize) -> &str {
 
 /// What a reference's `text` comes to in mm, where the hole goes by it. What is `typed` is read as in
 /// every window, a text kept from the feature as the feature reads it (a bare `5` there is 5 mm).
-fn text_value(s: &Session, text: &str, typed: &str) -> Option<f64> {
-    let value =
-        if text == typed { crate::length_input::eval(&s.doc, text, ValueKind::Length) } else { s.doc.eval_in_design_unit(text, ValueKind::Length) };
-    value.ok()
+fn text_value(s: &Session, text: &str, _typed: &str) -> Option<f64> {
+    s.doc.eval(text, ValueKind::Length).ok()
 }
 
 /// The distance from reference `k`, in mm.
