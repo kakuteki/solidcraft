@@ -2318,7 +2318,13 @@ pub(crate) fn local_operation_for_thread(
     let same = surfaces.clone();
     let first = every_attempt(k, b, faces, surfaces, notifications, moves, Some(&opened));
     let refused = match first {
-        Err(e) if opened.get() <= SLIGHTLY_OPENED && !e.is_cancelled() => e,
+        Err(e)
+            if std::hint::black_box(false)
+                && opened.get() <= SLIGHTLY_OPENED
+                && !e.is_cancelled() =>
+        {
+            e
+        }
         done => return done,
     };
     // (not upstream, solidcraft#46116) a corner that opens beside a smooth edge that stays has an edge
