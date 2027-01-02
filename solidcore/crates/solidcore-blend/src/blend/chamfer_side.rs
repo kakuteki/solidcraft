@@ -211,7 +211,7 @@ pub fn sides_kept_along_chains_tied(
     }
     let mut first: Vec<FaceId> = leans
         .iter()
-        .map(|&[(f0, l0), (f1, l1)]| if l1 - l0 > SIDES_LEAN_APART { f1 } else { f0 })
+        .map(|&[(f0, l0), (f1, l1)]| if l1 > l0 { f1 } else { f0 })
         .collect();
     let mut ends: Vec<[Option<VertexId>; 2]> = Vec::new();
     for &e in edges {
