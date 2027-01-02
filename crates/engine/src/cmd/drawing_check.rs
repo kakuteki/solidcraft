@@ -20,6 +20,7 @@ use solidcraft_doc::drawing::dimension::Status;
 use solidcraft_doc::drawing::fields::Values;
 use solidcraft_doc::drawing::table::{Corner, Kind, Place};
 use solidcraft_doc::drawing::{Drawing, Sheet};
+use solidcraft_doc::drawing_view::Pose;
 use solidcraft_doc::{ModelState, ids};
 use solidcraft_geom::cell::{Part, Source, Warning};
 use solidcraft_geom::paper::text::Font;
@@ -80,7 +81,9 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
     findings.extend(gdt(s, &d, &sheets));
     findings.extend(weld(s, &d, &sheets));
     // In sheet order, then by the record each names: ids decode, as every finding's came from one.
-    in_order(&mut findings, &sheets);
+    let at = |id: &str| ids::decode(id).and_then(|id| d.sheets.iter().position(|sheet| sheet.id == id));
+    let key = |f: &Finding| (at(&f.sheet), ids::decode(&f.object.id), f.kind, f.cell.clone(), f.field.clone(), f.item.clone());
+    findings.sort_by_cached_key(key);
     let counts = FindingKind::ALL
         .iter()
         .copied()
@@ -96,13 +99,6 @@ fn check(s: &mut Session, p: &Value) -> Result<Value> {
     let sheet = request.sheet.as_ref().and(sheets.first()).map(|&id| ids::encode(id));
     let result = CheckResult { sheet, findings, counts, coverage, coverage_counts, records, param_warnings: Vec::new() };
     serde_json::to_value(result).map_err(|e| EngineError::Other(e.to_string()))
-}
-
-/// Puts `findings` in the order of `sheets`, then by the record each names.
-fn in_order(findings: &mut [Finding], sheets: &[u64]) {
-    let at = |id: &str| ids::decode(id).and_then(|id| sheets.iter().position(|sheet| *sheet == id));
-    let key = |f: &Finding| (at(&f.sheet), ids::decode(&f.object.id), f.kind, f.cell.clone(), f.field.clone(), f.item.clone());
-    findings.sort_by_cached_key(key);
 }
 
 /// What sheet `sheet` holds of a paper scene's record limit as it is shown, and what each view's
@@ -726,16 +722,6 @@ fn printed(from: &Session, d: &Drawing, at: usize) -> Vec<Printed> {
     out
 }
 
-/// What [`other_configuration`] finds on `sheets`, the pages `drawing.export` or `drawing.print`
-/// writes: as `drawing.check` lists it, in page order, then by the record each names. Only a sheet
-/// whose every view shows another configuration makes copies of the design to compare with, one for
-/// each; a sheet of the active configuration evaluates nothing here.
-pub(super) fn other_configuration_on(s: &Session, d: &Drawing, sheets: &[u64]) -> Vec<Finding> {
-    let mut found = other_configuration(s, &mut ViewSessions::new(s), d, sheets);
-    in_order(&mut found, sheets);
-    found
-}
-
 /// Where each of `now` is in `there`, what the same sheet prints in another configuration: at the same
 /// cell or row, else at the row of the same part ([`Printed::part`]) that is no other's.
 fn found_in(now: &[Printed], there: &[Printed]) -> Vec<Option<usize>> {
@@ -757,56 +743,34 @@ fn found_in(now: &[Printed], there: &[Printed]) -> Vec<Option<usize>> {
 /// What the title blocks and parts lists on `sheets` print of the design as it is while every view on
 /// the sheet shows another configuration (#43638), where the number is none of those the views show:
 /// each cell, and each list once, by its first such row. A sheet with no view, or with one of the active
-/// configuration, or of a configuration the design can't be put in (its view says so), has none.
-///
-/// A configuration whose views all draw its modelled threads as symbols is read as they draw it, with no
-/// thread cut: cutting them can take a hundred times as long as the sheet does. Its masses are those of
-/// uncut threads, so they are compared with the design's own read the same way, and are told to be
-/// different, not given. Threads change no quantity and no material.
+/// configuration, or whose configuration can't be shown (its view says so), has none.
 fn other_configuration(s: &Session, sessions: &mut ViewSessions, d: &Drawing, sheets: &[u64]) -> Vec<Finding> {
     let mut out = Vec::new();
     for (at, sheet) in d.sheets.iter().enumerate().filter(|(_, sheet)| sheets.contains(&sheet.id)) {
-        // Each configuration its views show, by its row, with whether a view draws its threads as
-        // symbols; none where one shows the design's own. A view's position, exploded view and motion
-        // study are left out: the first two only move parts, and a study can change the model itself.
+        // Each configuration its views show, with what a view of it draws; none where one shows the
+        // design's own. A position only moves parts, so its copy is read as it is; a motion study can
+        // change the model itself, so a view of one is read without it.
         let views = d.views.iter().filter(|view| view.sheet == sheet.id);
-        let shown: Option<BTreeSet<(u64, bool)>> = views
+        let choices: Option<BTreeMap<u64, Choice>> = views
             .map(|view| {
-                let choice = sessions.choice(&d.resolve_view(view.id).ok()?);
-                Some((choice.row()?, choice.thread_symbols()))
+                let view = d.resolve_view(view.id).ok()?;
+                let choice = sessions.choice(&view);
+                let choice = if matches!(view.pose.value, Pose::Study(_)) { choice.with_pose(&Pose::Designed) } else { choice };
+                Some((choice.row()?, choice))
             })
             .collect();
-        let Some(shown) = shown.filter(|shown| !shown.is_empty()) else { continue };
-        let rows: BTreeSet<u64> = shown.iter().map(|(row, _)| *row).collect();
+        let Some(choices) = choices.filter(|choices| !choices.is_empty()) else { continue };
         let now = printed(s, d, at);
         if now.is_empty() && !d.tables.iter().any(|table| table.sheet == sheet.id) {
             continue;
         }
-        // What the sheet prints in each, and whether that is with no thread cut: where a view has them
-        // cut they are read so, unless that copy can't be made, whichever view is first.
-        let there: Vec<(Vec<Printed>, bool)> = rows
-            .iter()
-            .map_while(|row| {
-                [false, true].into_iter().filter(|symbols| shown.contains(&(*row, *symbols))).find_map(|symbols| {
-                    let (from, _) = sessions.drawing(&Choice::placed(Some(*row), symbols)).ok()?;
-                    Some((printed(from, d, at), symbols))
-                })
-            })
-            .collect();
-        if there.len() < rows.len() {
+        let there: Vec<Vec<Printed>> = choices.values().map_while(|choice| Some(printed(sessions.drawing(choice).ok()?.0, d, at))).collect();
+        if there.len() < choices.len() {
             continue;
         }
-        let found: Vec<Vec<Option<usize>>> = there.iter().map(|(there, _)| found_in(&now, there)).collect();
-        // The design's own with no thread cut either, for the masses read so.
-        let weighs = now.iter().any(|place| place.values.iter().any(|(field, _, typed)| *field == "mass" && !typed));
-        let uncut: Vec<Printed> = if weighs && there.iter().any(|(_, symbols)| *symbols) {
-            sessions.drawing(&Choice::placed(None, true)).map(|(from, _)| printed(from, d, at)).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let found_uncut = found_in(&now, &uncut);
+        let found: Vec<Vec<Option<usize>>> = there.iter().map(|there| found_in(&now, there)).collect();
         let names: Vec<String> =
-            rows.iter().map(|row| s.doc.configs.row(RowKey::Id(*row)).map_or_else(String::new, |row| format!("`{}`", row.name))).collect();
+            choices.keys().map(|row| s.doc.configs.row(RowKey::Id(*row)).map_or_else(String::new, |row| format!("`{}`", row.name))).collect();
         let (show, activate) = match names.as_slice() {
             [one] => (format!("every view on the sheet shows {one}"), format!("activate {one}")),
             _ => (format!("the views on the sheet show {}", names.join(", ")), "activate the configuration this sheet is of".to_string()),
@@ -821,32 +785,20 @@ fn other_configuration(s: &Session, sessions: &mut ViewSessions, d: &Drawing, sh
         let mut lists: BTreeMap<String, ((usize, usize), Finding)> = BTreeMap::new();
         for (n, place) in now.iter().enumerate() {
             let others: Vec<Option<&Printed>> =
-                there.iter().zip(&found).map(|((there, _), found)| found.get(n).copied().flatten().and_then(|i| there.get(i))).collect();
-            let own = found_uncut.get(n).copied().flatten().and_then(|i| uncut.get(i));
+                there.iter().zip(&found).map(|(there, found)| found.get(n).copied().flatten().and_then(|i| there.get(i))).collect();
             let text_in = |other: Option<&&Printed>, field: &str| other?.values.iter().find(|(f, ..)| *f == field).map(|(_, text, _)| text.clone());
             let differing = place.values.iter().filter(|(_, _, typed)| !typed).find_map(|(field, text, _)| {
-                // For each configuration, whether it has the same, and what the finding says it has.
-                let each = others.iter().zip(&there).map(|(other, (_, symbols))| {
-                    let other = text_in(other.as_ref(), field);
-                    if *symbols && *field == "mass" {
-                        // One that can't be compared isn't told of.
-                        let own = text_in(own.as_ref(), field);
-                        (other.is_some() && (own.is_none() || other == own), other.map(|_| "different".to_string()))
-                    } else {
-                        (other.as_ref() == Some(text), other.map(|other| format!("\"{other}\"")))
-                    }
-                });
-                let (same, texts): (Vec<bool>, Vec<Option<String>>) = each.unzip();
-                (!same.contains(&true)).then_some((*field, text, texts))
+                let texts: Vec<Option<String>> = others.iter().map(|other| text_in(other.as_ref(), field)).collect();
+                texts.iter().all(|other| other.as_ref() != Some(text)).then_some((*field, text, texts))
             });
             let Some((field, text, texts)) = differing else { continue };
             let row = place.item.as_ref().map_or_else(String::new, |item| format!(" in row {item}"));
             let differs = match texts.as_slice() {
-                [Some(text)] => format!("where it is {text}"),
+                [Some(text)] => format!("where it is \"{text}\""),
                 [None] => "where the list has no such row".to_string(),
                 _ => {
                     let each = texts.iter().zip(&names).map(|(text, name)| match text {
-                        Some(text) => format!("{text} in {name}"),
+                        Some(text) => format!("\"{text}\" in {name}"),
                         None => format!("no such row in {name}"),
                     });
                     format!("where it is {}", each.collect::<Vec<_>>().join(", "))
@@ -862,7 +814,7 @@ fn other_configuration(s: &Session, sessions: &mut ViewSessions, d: &Drawing, sh
         }
         // A row every configuration shown has, and the list doesn't: the active one leaves its part
         // out. Its place is after the row before it there.
-        let mut missing = there.iter().zip(&found).map(|((there, _), found)| {
+        let mut missing = there.iter().zip(&found).map(|(there, found)| {
             let at: HashMap<usize, usize> = found.iter().enumerate().filter_map(|(n, i)| Some(((*i)?, n))).collect();
             let mut before: Option<usize> = None;
             let mut rows = Vec::new();
