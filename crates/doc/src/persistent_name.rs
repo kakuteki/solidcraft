@@ -456,6 +456,10 @@ impl Role {
         body: &mut impl FnMut(&str) -> Option<String>,
     ) -> Option<Role> {
         let Role::Other(text) = self else { return Some(self.clone()) };
+        // The sketch curves a Patch's faces and edges are named by. One can be called `F3`, and is no feature.
+        if text.starts_with("along:") || text.starts_with("loop:") {
+            return Some(self.clone());
+        }
         match self.nested() {
             Some((opening, NestedRole::Edge(edge))) => return Some(Role::Other(format!("{opening}{})", edge.map_in(place, f, body)?))),
             Some((opening, NestedRole::Rim(rim))) => return Some(Role::Other(format!("{opening}{}", rim.map_in(place, f, body)?))),
