@@ -40,7 +40,7 @@ mod merge;
 pub(in crate::offset) mod narrow_ledge;
 mod normal_sweep;
 mod open_lens;
-mod open_splits;
+pub(in crate::offset) mod open_splits;
 mod open_step;
 mod overhang;
 pub mod p1;
