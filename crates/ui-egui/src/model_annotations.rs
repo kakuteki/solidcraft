@@ -1170,6 +1170,68 @@ pub(crate) fn draw_dims(app: &SolveApp, painter: &egui::Painter, proj: &Proj, dr
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
+    use crate::scenario::Harness;
+
+    /// A box with a flatness frame of `mm` on its front. The frame's id.
+    fn frame_of(h: &mut Harness, mm: f64) -> u64 {
+        h.app.home.open = false;
+        h.call("ui.resize", json!({"width": 1280, "height": 900}));
+        h.app.run("solid.box", json!({"length": 80, "width": 40, "height": 30, "body_name": "Box"})).unwrap();
+        let plane = h.app.run("annotation.plane.add", json!({"on": {"view": "front"}})).unwrap()["plane"].clone();
+        let add = json!({"plane": plane, "controls": {"face": [40, 0, 15]}, "at": [90, 20], "characteristic": "flatness", "tolerance_mm": mm});
+        h.app.run("annotation.frame.add", add).unwrap()["id"].as_u64().unwrap()
+    }
+
+    /// #46383: a frame on the model is drawn in the design's unit, as on a sheet. One too small for a
+    /// sheet's four decimals of an inch is still drawn.
+    #[test]
+    fn a_frame_on_the_model_is_drawn_in_the_designs_unit() {
+        use solidcraft_engine::doc::display_units::DecimalMarker;
+        for mm in [0.254, 0.001] {
+            let mut h = Harness::new();
+            let id = frame_of(&mut h, mm);
+            for units in ["mm", "in"] {
+                h.app.run("document.units", json!({"units": units})).unwrap();
+                let annotations = &h.app.session.doc.annotations;
+                let frame = annotations.frame(id).unwrap().1.frame(annotations.standard_in_use(0, units));
+                let worked = super::worked(&h.app);
+                let drawn = worked.all.iter().find(|p| p.id == id).map(|p| &p.layout);
+                assert!(drawn.is_some(), "{mm} mm in a design in {units}");
+                if let Ok(on_a_sheet) = super::drawing_scene::gdt::frame_items_in(&frame, units, DecimalMarker::Point) {
+                    assert!(drawn == Some(&on_a_sheet), "{mm} mm in a design in {units}");
+                }
+            }
+        }
+    }
+
+    /// #46383: a frame's row in the Browser reads in the design's unit.
+    #[test]
+    fn a_frames_row_in_the_browser_reads_in_the_designs_unit() {
+        let mut h = Harness::new();
+        frame_of(&mut h, 0.254);
+        let folder = super::folder_key(0);
+        if !crate::browser::is_open(&h.app, &folder, crate::browser::rows_start_open(&h.app)) {
+            crate::browser::toggle(&mut h.app, &folder, false);
+        }
+        for (units, wanted) in [("mm", "Flatness 0.254"), ("in", "Flatness 0.01")] {
+            h.app.run("document.units", json!({"units": units})).unwrap();
+            h.frames(4);
+            let mut rows = Vec::new();
+            for clipped in &h.shapes {
+                crate::test_support::each_shape(&clipped.shape, &mut |shape| {
+                    if let egui::Shape::Text(t) = shape
+                        && t.galley.text().starts_with("Flatness ")
+                    {
+                        rows.push(t.galley.text().to_owned());
+                    }
+                });
+            }
+            assert!(rows.iter().any(|row| row == wanted), "{units}: {rows:?}");
+        }
+    }
+
     #[test]
     fn a_datum_stands_on_its_base_and_a_frame_dots_a_face() {
         let (end, down) = (egui::pos2(50.0, 50.0), egui::vec2(0.0, 1.0));
