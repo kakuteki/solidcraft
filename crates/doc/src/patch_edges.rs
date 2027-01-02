@@ -7,7 +7,8 @@
 //! [`crate::Feature::edges_along`] names each edge by the sketch curve it runs along too, as an
 //! extrusion names its walls: `F2:along:l3|F2:face:0`. Neither the order of the edges nor how many
 //! there are is in that name. Edges of one curve (one cut in two, a spline) are still told apart by
-//! a number.
+//! a number. The face has the name it has without this: on a 3D loop that is the curves around it
+//! (`facets` of the patch, #45098), and the edge is `F2:along:w1|F2:loop:w1+w2+w3`.
 //!
 //! Only a patch made since then has the mark. One saved before keeps its numbers, also when it is
 //! edited: the names other files keep of its walls are made from them (an assembly that links the
@@ -111,6 +112,7 @@ mod tests {
     #[test]
     fn an_edge_is_named_by_its_face_and_what_it_runs_along() {
         assert_eq!(named("F2:face:0".into(), Some("F2:along:l3")), "F2:along:l3|F2:face:0");
+        assert_eq!(named("F2:loop:w1+w2+w3".into(), Some("F2:along:w1")), "F2:along:w1|F2:loop:w1+w2+w3");
         assert_eq!(named("F10:face:0".into(), Some("F2:along:l3")), "F10:face:0|F2:along:l3");
         assert_eq!(named("F2:face:0".into(), None), "F2:face:0");
         assert_eq!(named("Sheet:face:0".into(), Some("F2:along:l3")), "Sheet:face:0");
@@ -118,7 +120,9 @@ mod tests {
             ("F2:along:l3|F2:face:0", true),
             ("F10:face:0|F2:along:l3", true),
             ("F2:along:l3|F2:face:0~2", false),
+            ("F2:along:w1|F2:loop:w1+w2+w3", true),
             ("F2:face:0~2", false),
+            ("F2:loop:w1+w2+w3~2", false),
             ("F2:face:0#[rim:4:l1]~3", false),
             ("F3:blend(F2:along:l3|F2:face:0)|F3:inner(F2:face:0)", false),
         ] {
@@ -133,6 +137,7 @@ mod tests {
         let ids = std::collections::BTreeMap::from([(2, 12), (3, 13)]);
         for (name, copied) in [
             ("F2:along:w1|F2:face:0", "F12:along:w1|F12:face:0"),
+            ("F2:along:w1|F2:loop:w1+w2+w3", "F12:along:w1|F12:loop:w1+w2+w3"),
             ("F3:blend(F2:along:w1|F2:face:0)|F3:inner(F2:face:0)", "F13:blend(F12:along:w1|F12:face:0)|F13:inner(F12:face:0)"),
         ] {
             assert_eq!(crate::persistent_name::EdgeName::parse(name).unwrap().to_string(), name);

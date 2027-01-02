@@ -10,6 +10,9 @@
 //! release opens a design that has the field with a warning about the newer format and ignores the
 //! field. It does not find an edge or a wall by such a name: a round there fails and asks for its edge
 //! again, an extension takes the edge at the picked point.
+//!
+//! The curves a Patch of 3D loops names its faces after (`patch-facet-names.rs`) are saved apart from
+//! this: a Patch may have either without the other.
 
 #[cfg(test)]
 mod tests {
