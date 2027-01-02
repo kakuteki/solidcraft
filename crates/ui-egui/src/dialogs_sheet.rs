@@ -2950,6 +2950,7 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind) -> Option<(Kind, Vec<SelI
             bend_allowance,
             open_picks: _,
             runs_on: _,
+            setback_from: _,
         } => {
             if let Some(b) = body {
                 extra.insert("body".into(), json!(b));
