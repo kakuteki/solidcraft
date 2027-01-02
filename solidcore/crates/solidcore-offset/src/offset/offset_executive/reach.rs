@@ -329,7 +329,7 @@ pub(crate) fn extended_by_margin(
 /// # Errors
 ///
 /// As [`extended_by_margin`].
-pub(crate) fn extended_as(
+fn extended_as(
     k: &Kernel,
     base: &Surface,
     wall: Option<&ConeForm>,
