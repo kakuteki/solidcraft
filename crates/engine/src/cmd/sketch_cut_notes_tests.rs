@@ -1181,6 +1181,63 @@ fn a_flange_beside_one_on_one_piece_has_the_rest_of_the_side() {
     }
 }
 
+/// The second flange of a cut side picked at another place, where the first one was put on one of the two pieces alone, is
+/// measured from the same end as on a side that was not cut. Bent up, that is the end of the whole side: set back 30 mm it
+/// is 60 - 30 = 30 mm long. Bent down it is where the first one ends, at 20, and 60 - 20 - 30 = 10 mm are left.
+#[test]
+fn a_set_back_flange_picked_again_on_a_broken_side_is_measured_from_the_same_end() {
+    for (z, want) in [(2, [20.0, 30.0]), (0, [10.0, 20.0])] {
+        for broken in [false, true] {
+            let mut s = sheet();
+            first_flange(&mut s, z, "inside");
+            second_flange(&mut s, z, json!({"start_setback": 30}));
+            if broken {
+                break_side(&mut s, &[40]);
+                // On the 40 mm of `r` alone: 40 - 20 = 20 mm long, as before.
+                run(&mut s, "timeline.edit", json!({"feature": "First", "set": {"edges": [[100, 10, z]], "end_setback": "20 mm"}}));
+            }
+            all_built(&s);
+            assert_eq!(bends(&mut s), want, "z {z}, broken {broken}");
+            let was = saved(&s, "Second");
+            let by_edit = json!({"feature": "Second", "set": {"edges": [[100, 50, z]]}});
+            let params = json!({"edges": [[100, 50, z]], "height": 25, "start_setback": 30});
+            let by_window = json!({"feature": "Second", "command": "sheet.flange", "params": params});
+            for (edit, sent) in [("timeline.edit", by_edit), ("timeline.redefine", by_window)] {
+                let what = format!("z {z}, broken {broken}, {edit}");
+                let mut again = opened(&s);
+                run(&mut again, edit, sent);
+                all_built(&again);
+                assert_eq!(bends(&mut again), want, "{what}");
+                let now = saved(&again, "Second");
+                assert_ne!(now.0, was.0, "{what}: picked at another place");
+                assert_eq!(now.1, was.1, "{what}: on the same side");
+            }
+        }
+    }
+}
+
+/// Two flanges that share the line `r` share the line it is merged into, whichever of the two lines is kept. The first is on
+/// `r` alone, 30 mm long with 10 set back, and the second on the rest of it and on the 30 mm of the other piece: 20 and 40
+/// mm. Merged, the line is 60 mm long: the first has 60 - 10 = 50 of it and the second the other 10.
+#[test]
+fn two_flanges_on_a_line_are_both_on_the_line_it_is_merged_into() {
+    for z in [0, 2] {
+        let mut s = sheet();
+        first_flange(&mut s, z, "inside");
+        second_flange(&mut s, z, json!({}));
+        let lines = break_side(&mut s, &[30]);
+        run(&mut s, "timeline.edit", json!({"feature": "First", "set": {"edges": [[100, 10, z]], "end_setback": "10 mm"}}));
+        all_built(&s);
+        assert_eq!(bends(&mut s), [20.0, 40.0], "z {z}");
+        for (kept, gone) in [(&lines[0], &lines[1]), (&lines[1], &lines[0])] {
+            let mut s = opened(&s);
+            run(&mut s, "sketch.merge_lines", json!({"sketch": "Outline", "curves": [kept, gone]}));
+            all_built(&s);
+            assert_eq!(bends(&mut s), [10.0, 50.0], "z {z}, {gone} merged into {kept}");
+        }
+    }
+}
+
 /// A flange that stands between two pieces parts them: one on the last 10 mm of the line `r`, from 30 to 40, leaves the
 /// second the piece it was picked on, 40 to 60, and not the 30 mm on its far side. Picked there, it has those.
 #[test]

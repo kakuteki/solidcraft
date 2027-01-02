@@ -81,15 +81,21 @@ pub(crate) fn move_pick(kind: &mut FeatureKind, k: usize, at: Vec3) {
     }
 }
 
-/// Each side of edge flange or hem `f` that runs on along further lines: the place of its edge, and the names of the
-/// edges of all its pieces with their lines, the edge picked first.
+/// The pieces of the side whose edge is named `name` and that runs on along the lines `more`: the names of their edges
+/// with their lines, the edge named first. None where no sketch line draws the edge.
+pub(crate) fn side_pieces(name: &str, more: &[String]) -> Vec<(String, String)> {
+    let Some((_, own)) = side_line(name) else { return Vec::new() };
+    let lines = std::iter::once(own).chain(more.iter().map(String::as_str));
+    lines.filter_map(|line| Some((on_line(name, line)?, line.to_string()))).collect()
+}
+
+/// Each side of edge flange or hem `f` that runs on along further lines: the place of its edge, and its pieces as
+/// [`side_pieces`] has them.
 pub(crate) fn whole_sides(f: &Feature) -> Vec<(usize, Vec<(String, String)>)> {
     let Some(runs_on) = runs_on(&f.kind) else { return Vec::new() };
     let side = |(k, more): (usize, &Vec<String>)| {
-        let name = f.edge_names.get(k).filter(|_| !more.is_empty())?;
-        let (_, own) = side_line(name)?;
-        let lines = std::iter::once(own).chain(more.iter().map(String::as_str));
-        Some((k, lines.filter_map(|line| Some((on_line(name, line)?, line.to_string()))).collect()))
+        let pieces = side_pieces(f.edge_names.get(k).filter(|_| !more.is_empty())?, more);
+        (!pieces.is_empty()).then_some((k, pieces))
     };
     runs_on.iter().enumerate().filter_map(side).collect()
 }
@@ -110,22 +116,26 @@ impl Document {
 
     /// The lines `gone` of sketch `sketch` became part of `kept`, which draws their side of a sheet from here on, whether
     /// the edge flange or hem there stood on `kept` before or not. Where another feature stands on `kept`, that one has
-    /// the merged line, as its edge is bent once: this one stays on the pieces it has besides, if any.
+    /// the merged line, as its edge is bent once: this one stays on the pieces it has besides, if any. But two that both
+    /// stand on a line that goes share it, one set back beside the other (#46502), and share the merged line too.
     pub fn follow_merged_sides(&mut self, sketch: u64, kept: &str, gone: &[String]) {
         let bends = |f: &&Feature| matches!(f.kind, FeatureKind::SheetFlange { .. } | FeatureKind::SheetHem { .. } | FeatureKind::SheetPath { .. });
-        let mut on_kept: Vec<(u64, String)> = Vec::new();
+        // Each side with a piece on `kept`: its feature, the side and its lines.
+        let mut on_kept: Vec<(u64, String, Vec<String>)> = Vec::new();
         for f in self.features.iter().filter(bends) {
             for (k, name) in f.edge_names.iter().enumerate() {
                 let Some((side, own)) = side_line(name) else { continue };
-                let more = runs_on(&f.kind).and_then(|sides| sides.get(k));
-                if own == kept || more.is_some_and(|more| more.iter().any(|l| l == kept)) {
-                    on_kept.push((f.id, side.to_string()));
+                let more = runs_on(&f.kind).and_then(|sides| sides.get(k)).into_iter().flatten();
+                let lines: Vec<String> = std::iter::once(own.to_string()).chain(more.cloned()).collect();
+                if lines.iter().any(|l| l == kept) {
+                    on_kept.push((f.id, side.to_string(), lines));
                 }
             }
         }
         self.change_side_lines(sketch, &|id, side, lines| {
-            if on_kept.iter().any(|(other, at)| *other != id && at == side) {
-                lines.retain(|l| !gone.contains(l));
+            let others = || on_kept.iter().filter(|(other, at, _)| *other != id && at == side);
+            if others().next().is_some() {
+                lines.retain(|l| !gone.contains(l) || others().any(|(.., there)| there.contains(l)));
             }
             for line in lines.iter_mut() {
                 if gone.contains(line) {

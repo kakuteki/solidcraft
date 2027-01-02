@@ -1721,12 +1721,14 @@ pub(super) fn flange_open_picks(
 /// An edge flange's `setback_from` for its `edges`, as [`flange_open_picks`] has its `open_picks`:
 /// an edge the flange already had keeps what it says, and a new pick says what it is measured from
 /// now ([`solidcraft_doc::new_setback_from`], #46502). The same edge picked at another place is a
-/// new pick: that is how a flange that ran into the other one before is put right.
+/// new pick: that is how a flange that ran into the other one before is put right. `runs_on` has the
+/// further lines of each edge's side, as the flange saves them.
 pub(super) fn flange_setback_from(
     st: &solidcraft_doc::ModelState,
     old: Option<&solidcraft_doc::Feature>,
     edges: &[solidcraft_doc::FlangeEdge],
     names: &[String],
+    runs_on: &[Vec<String>],
 ) -> Vec<[solidcraft_doc::SetbackFrom; 2]> {
     let had = old.and_then(|f| match &f.kind {
         FeatureKind::SheetFlange { setback_from, .. } => Some(setback_from),
@@ -1736,7 +1738,7 @@ pub(super) fn flange_setback_from(
     let from: Vec<_> = (edges.iter().zip(same).enumerate())
         .map(|(k, (e, same))| match same {
             Some(j) => had.and_then(|from| from.get(j)).copied().unwrap_or_default(),
-            None => solidcraft_doc::new_setback_from(st, names.get(k), e.point.0),
+            None => solidcraft_doc::new_setback_from(st, names.get(k), runs_on.get(k).map(Vec::as_slice).unwrap_or_default(), e.point.0),
         })
         .collect();
     if from.iter().flatten().all(|from| *from == solidcraft_doc::SetbackFrom::AsSaved) { Vec::new() } else { from }
@@ -1949,9 +1951,9 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
             let new = solidcraft_doc::Feature { kind: kind.clone(), edge_names: names.clone(), component: s.active_component, ..(*old).clone() };
             flange_stays_on_sheet(s, &st, old, &new)
         });
-        if let FeatureKind::SheetFlange { edges, open_picks, setback_from, .. } = &mut kind {
+        if let FeatureKind::SheetFlange { edges, open_picks, runs_on, setback_from, .. } = &mut kind {
             *open_picks = flange_open_picks(&st, edited, edges, &names);
-            *setback_from = flange_setback_from(&st, edited, edges, &names);
+            *setback_from = flange_setback_from(&st, edited, edges, &names, runs_on);
         }
     }
     let face_names = {

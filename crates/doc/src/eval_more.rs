@@ -2799,14 +2799,18 @@ fn flange_edge_pick(st: &ModelState, sk: &crate::SurfaceSheet, name: Option<&Str
 /// What a new edge flange on the edge at `p`, named `name`, of a sheet in `st` saves of where its
 /// set-backs are measured from: as they were before that was saved (#46502). That is the whole
 /// edge's end where the edge was read on past the end of its free part, under an earlier flange,
-/// else the free part's.
-pub fn new_setback_from(st: &ModelState, name: Option<&String>, p: Vec3) -> [crate::SetbackFrom; 2] {
+/// else the free part's. Where the edge's side runs on along the lines `more` (`runs_on`, #43215), the
+/// edge is the one it is bent as, with the pieces in one line joined.
+pub fn new_setback_from(st: &ModelState, name: Option<&String>, more: &[String], p: Vec3) -> [crate::SetbackFrom; 2] {
+    let pieces = name.map(|name| crate::sheet_side_pieces::side_pieces(name, more)).unwrap_or_default();
     let read = |sheet: &crate::SurfaceSheet| {
         // The body need not have the name of a piece of a side whose sketch line was cut (see `piece_edge`).
         let unnamed = name.is_some_and(|n| sheet.draws(n) && named_edge_at(st, sheet, n, p).is_none());
         surface_edge_pick(st, sheet, name.filter(|_| !unnamed), p).ok()
     };
     let past = st.surface_sheets.iter().find_map(|sk| {
+        let whole = joined_side(sk, &pieces);
+        let sk = whole.as_ref().unwrap_or(sk);
         let (part, was) = (read(&sk.parted_beside_flanges()?)?, read(sk)?);
         Some([(part.b, was.b), (part.a, was.a)].map(|(part, was)| part.dist(was) > 1e-6))
     });
@@ -4777,6 +4781,19 @@ fn on_whole_sides(doc: &Document, st: &mut ModelState, f: &Feature) -> Result<Op
     }
     st.surface_sheets.set(i, sheet);
     Ok(Some(whole))
+}
+
+/// The sheet `sk` with the pieces of a side, `pieces`, made one edge where they go on in one line, as [`on_whole_sides`]
+/// makes them. `None` for a side of one piece.
+fn joined_side(sk: &crate::SurfaceSheet, pieces: &[(String, String)]) -> Option<crate::SurfaceSheet> {
+    if pieces.len() < 2 {
+        return None;
+    }
+    let (mut sheet, mut left) = (sk.clone(), pieces.to_vec());
+    while let Some((_, gone)) = join_two(&mut sheet, &left).ok()? {
+        left.remove(gone);
+    }
+    Some(sheet)
 }
 
 /// Joins two of the pieces of a side, `pieces`, that go on in one line in `sheet`, and gives their places, the one that is the
