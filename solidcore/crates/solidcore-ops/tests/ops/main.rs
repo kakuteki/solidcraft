@@ -27,6 +27,8 @@ mod blend_chamfer_corner;
 mod blend_chamfer_keeps_foot;
 #[path = "../blend_crossing.rs"]
 mod blend_crossing;
+#[path = "../blend_end_past_split_faces.rs"]
+mod blend_end_past_split_faces;
 #[path = "../blend_end_past_the_part.rs"]
 mod blend_end_past_the_part;
 #[path = "../blend_hollow.rs"]
