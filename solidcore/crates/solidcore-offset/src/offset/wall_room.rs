@@ -31,6 +31,7 @@ use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::knots::Side;
 use crate::nurbs::math::gamma;
 use crate::offset::offset_executive::narrow_ledge::narrow_ledge_sides;
+use crate::offset::offset_executive::open_splits::pieces_among;
 use crate::offset::offset_executive::reach::smooth_openings;
 use crate::query::api_queries::{face_bounding_box, face_classify_uv, face_closest_point_in_shape};
 use crate::query::brep::{BrepQuery, LiveBrepObjects};
@@ -350,6 +351,11 @@ impl FaceSet {
 
     /// Whether faces of this set, walls of `b`, are nearer to `p` than `h`, and every one of them
     /// only at an edge past which the hollow opens square, one of `rims` ([`square_rims`]).
+    ///
+    /// A wall that a seam or a split parts is one wall. A piece of it may be nearer elsewhere too,
+    /// where another piece of it is as near, to `within`, or nearer, at such an edge: beside an open
+    /// half of a dome the hollow comes near the closed half at the split, and near the top of the
+    /// dome also to the piece of that half past the ball's own seam (solidcraft#46125).
     #[allow(clippy::too_many_arguments)]
     fn thin_out(
         &self,
@@ -362,16 +368,27 @@ impl FaceSet {
         within: f64,
     ) -> Result<bool> {
         let near = self.nearer_than(k, live, p, h)?;
+        let (mut at_a_rim, mut others) = (Vec::new(), Vec::new());
         for &(f, foot) in &near {
             let mut on_rim = false;
             for &(_, e) in rims.iter().filter(|rim| rim.0 == f) {
                 on_rim |= closest_point(k, b, e, foot)?.is_some_and(|c| c.distance <= within);
             }
-            if !on_rim {
+            if on_rim {
+                at_a_rim.push((f, p.distance(foot)));
+                continue;
+            }
+            let pieces = pieces_among(k, b, f, |g| self.faces.contains(&g))?;
+            if pieces.len() < 2 {
                 return Ok(false);
             }
+            others.push((pieces, p.distance(foot)));
         }
-        Ok(!near.is_empty())
+        let beside_a_rim = |(pieces, far): &(BTreeSet<FaceId>, f64)| {
+            let mut nearer = at_a_rim.iter().filter(|(_, d)| *d <= far + within);
+            nearer.any(|(g, _)| pieces.contains(g))
+        };
+        Ok(!near.is_empty() && others.iter().all(beside_a_rim))
     }
 }
 
