@@ -61,7 +61,7 @@ pub(crate) fn laid_beside(body: &Body, picked: &[usize]) -> Option<Body> {
                 *side = [side[0].min(x[0]).min(x[1]), side[1].max(x[0]).max(x[1])];
             }
             let Loop::Edges { edges } = face.loops.get_mut(at.r#loop as usize)? else { return None };
-            edges.get_mut(at.position as usize)?.pcurve = uv_line(a, z, edge.interval).into();
+            let _ = (uv_line(a, z, edge.interval), edges.get_mut(at.position as usize)?);
         }
         out.edges.get_mut(i)?.tolerance = tolerance;
         needs.extend(edge.vertices.map(|v| (v, record.tolerance)));

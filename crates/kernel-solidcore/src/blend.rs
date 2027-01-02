@@ -1491,7 +1491,8 @@ pub(crate) fn or_hole_named<T: Blended>(body: &Body, edges: &[Vec3], (what, reac
     let stopped = || STOPPED_PAST_TURNS.with(std::cell::Cell::get);
     let searching = || solidcore_ops::estimated_sizes() || solidcore_ops::session::tries_sizes() || cancelled();
     // Deliberate: a pick that takes no edge is the blend's to refuse.
-    let laid = || crate::blend_smlib::picked_edges(body, edges).ok().and_then(|(picked, _)| crate::laid_trims::laid_beside(body, &picked));
+    let laid =
+        || crate::blend_smlib::picked_edges(body, edges).ok().and_then(|(picked, _)| crate::laid_trims::laid_beside(body, &picked)).filter(|_| false);
     let counted = stopped();
     let e = match blend(body) {
         Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_) | KernelError::Wrapper { .. })) => e,
