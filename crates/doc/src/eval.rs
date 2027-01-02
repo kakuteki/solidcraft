@@ -8111,7 +8111,8 @@ fn same_import_but_text(a: &Feature, b: &Feature) -> bool {
         pattern_names_in_order,
         pattern_names_by_place,
         names_by_pick,
-        pieces_by_face: _, // Only of an Unstitch.
+        pieces_by_face: _,    // Only of an Unstitch.
+        sides_by_rounding: _, // Only of a Chamfer or a Fillet.
         inactive_pattern_pieces: _,
         made_component,
         link_faces,
@@ -25406,6 +25407,9 @@ fn blend_raw(
         FeatureKind::Chamfer { corner, .. } => Some(kernel::chamfer_corner_scope(corner.kernel())),
         _ => None,
     };
+    // And so an older design's chamfers and two-distance fillets have their first size on the side
+    // rounding gave it where an edge's faces face up alike ([`Feature::sides_by_rounding`]).
+    let _sides_scope = kernel::sides_by_rounding_scope(f.sides_by_rounding);
     // And what it does at the far edge of a face it is bigger than (#36390), for the same reason.
     let overflow_scope = match &f.kind {
         FeatureKind::Chamfer { overflow, .. } => Some(kernel::fillet_overflow_scope(overflow.kernel())),
@@ -38429,9 +38433,12 @@ fn with_setbacks_at<'a>(f: &'a Feature, corners: &[Option<Vec3>]) -> std::borrow
 }
 
 /// Blend `src` (a fillet or chamfer) as its copy placed by `m` reads it: the points its radius
-/// law starts from and its corner setbacks' vertices moved with its edges.
+/// law starts from and its corner setbacks' vertices moved with its edges. In a mirror image the first
+/// of an edge's two faces can be the image of the original's second, so where they face up alike a
+/// copy there has its first size on the side it had before #46949, not always on that first face.
 fn moved_blend(src: &Feature, m: &Mat) -> Feature {
     let mut copy = src.clone();
+    copy.sides_by_rounding |= kernel::affine::linear_determinant(m) < 0.0;
     if let FeatureKind::Fillet { style, setbacks, .. } = &mut copy.kind {
         if let crate::FilletStyle::Variable { start, .. } | crate::FilletStyle::Spline { start, .. } = style {
             start.0 = crate::apply_point(m, start.0);
@@ -45887,6 +45894,8 @@ fn eval_feature_on_any(
         FeatureKind::Chamfer { measure, .. } => Some(kernel::chamfers_as_before_scope(measure.as_before())),
         _ => None,
     };
+    // Which side has the first size where an edge's faces face up alike ([`Feature::sides_by_rounding`]).
+    let _sides_scope = kernel::sides_by_rounding_scope(f.sides_by_rounding);
     // How a Chamfer's equal chamfers close a corner where every edge is chamfered (#14244); every
     // other feature's chamfers, and a Chamfer saved without the choice, are mitred.
     let _corner_scope = match &f.kind {

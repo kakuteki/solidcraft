@@ -7929,6 +7929,7 @@ mod chamfer_past_a_short_round_saved;
 mod chamfer_post_seam_saved;
 mod chamfer_round_rim_saved;
 mod chamfer_seam_slid_saved;
+mod chamfer_side_of_level_faces;
 mod chamfer_slanted_rim_width_saved;
 mod chamfer_two_distance_saved;
 mod chamfered_slot_seam_saved;

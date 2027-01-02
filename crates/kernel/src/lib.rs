@@ -414,6 +414,31 @@ pub fn no_other_run_ons() -> NoOtherRunOnsScope {
     }
 }
 
+/// What [`sides_by_rounding_scope`] holds, until it is dropped.
+#[cfg(feature = "solidcore")]
+pub type SidesByRoundingScope = solidcraft_kernel_solidcore::SidesByRoundingScope;
+/// What [`sides_by_rounding_scope`] holds (the stub build makes no chamfer).
+#[cfg(not(feature = "solidcore"))]
+#[derive(Debug)]
+pub struct SidesByRoundingScope;
+
+/// With `by_rounding`, every chamfer by two sizes and two-distance fillet this thread makes until
+/// the returned scope is dropped has its first size where those saved before #46949 have it: of two
+/// faces that face up alike but for the last digits of their normals, along the one those digits
+/// favour. With none held, or `false`, along the edge's first face, whatever the digits.
+#[must_use = "the setting holds only while the scope is kept"]
+pub fn sides_by_rounding_scope(by_rounding: bool) -> SidesByRoundingScope {
+    #[cfg(feature = "solidcore")]
+    {
+        solidcraft_kernel_solidcore::sides_by_rounding(by_rounding)
+    }
+    #[cfg(not(feature = "solidcore"))]
+    {
+        let _ = by_rounding;
+        SidesByRoundingScope
+    }
+}
+
 /// What [`chamfer_corner_scope`] holds: this thread's chamfers close their corners as it says
 /// until it is dropped.
 #[cfg(feature = "solidcore")]

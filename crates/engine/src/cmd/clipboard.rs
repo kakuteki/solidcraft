@@ -1129,6 +1129,8 @@ fn paste(s: &mut Session, p: &Value) -> Result<Value> {
             nf.participants = participants;
             nf.continuous_pipe_seat = f.continuous_pipe_seat;
             nf.exact_box_pick = false;
+            // A copied chamfer of an older design has its two sizes on the sides its original has (#46949).
+            nf.sides_by_rounding = f.sides_by_rounding;
             // A copied Tab and Slot keeps its original's plate face history (#26957).
             nf.plate_face_history = f.plate_face_history;
             // A copied Boundary Surface through a curve network names its face as its original does.

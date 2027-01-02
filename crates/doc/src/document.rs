@@ -8319,6 +8319,12 @@ pub struct Feature {
     /// is the very nearest to the pick is taken, as the build that saved it took it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exact_box_pick: bool,
+    /// A Chamfer or Surface Chamfer by two sizes, or a two-distance Fillet, saved when rounding set
+    /// its sides where an edge's two faces face up alike, as at the rim of a hole in an upright face
+    /// (`format/pending/chamfer-sides-by-rounding.rs`): it still does. One made since has its first
+    /// size along the same one of the two at every size (#46949).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sides_by_rounding: bool,
     /// Bodies a join/cut/intersect may change (any component); empty = the feature's own
     /// component's bodies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -12543,6 +12549,7 @@ impl Document {
             old_cap_names: Vec::new(),
             require_sheet_faces: matches!(kind, FeatureKind::SheetRecognize { .. }),
             exact_box_pick: false,
+            sides_by_rounding: false,
             participants: Vec::new(),
             participant_features: Vec::new(),
             shell_piece_order: false,

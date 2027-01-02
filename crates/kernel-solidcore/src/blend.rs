@@ -3628,8 +3628,7 @@ fn looking(first: FirstFace) -> Vec3 {
 /// `first` ([`looking`]), by index in `order`'s faces, and whether a tie set it. Along a direction
 /// `first` gives, faces that lean alike but for rounding are a tie
 /// ([`solidcore_ops::chamfer_first_faces_steady_ordered`]), which the surfaces set
-/// ([`ties_by_surface`]); along up, only what is compared equal is taken by the faces' order, as
-/// every chamfer without a direction of its own was built. By the surface `first` names, the face
+/// ([`ties_by_surface`]); along up, one the faces' order sets. By the surface `first` names, the face
 /// sewn from it (the other with `flip`), and no tie. `None` where the kernel, or the stitch's
 /// history, cannot tell.
 fn first_faces(body: &Body, ops: &solidcore_ops::Body, order: &solidcore_ops::Order, once: &[usize], first: FirstFace) -> Option<Vec<(usize, bool)>> {
@@ -4158,8 +4157,10 @@ const LEANS_APART: f64 = 1e-9;
 /// Whether the second of an edge's two faces takes a two-sided chamfer's first distance, from
 /// how far each leans along the chooser's direction, as SMLib decides it
 /// (`solidcraft_smlib::Brep::chamfer_sides`): the second only where it leans more, so the first
-/// where they lean alike. `None` where the leans differ by less than [`LEANS_APART`]: rounding
-/// decides there, and SMLib's own copy of the body need not round as the copy asked here.
+/// where they lean alike. `None` where the leans differ by less than [`LEANS_APART`]: the first
+/// takes it there too (#46949), but in an older design rounding still decides
+/// ([`solidcore_ops::sides_by_rounding`]), and SMLib's own copy of the body need not round as the
+/// copy asked here.
 fn second_face_first(l0: f64, l1: f64) -> Option<bool> {
     (l0 == l1 || (l1 - l0).abs() > LEANS_APART).then_some(l1 > l0)
 }
@@ -4176,7 +4177,7 @@ fn second_face_first(l0: f64, l1: f64) -> Option<bool> {
 /// is read. The face is [`first_directions`]'s, as for edges filled past the rim.
 ///
 /// `None` where the edge, its faces or the choice cannot be told (a mesh body, an edge not
-/// between two faces, leans that rounding decides), and where its normal does not single the
+/// between two faces, leans that differ by rounding alone), and where its normal does not single the
 /// face out ([`face_singled_out`]).
 fn first_face_normal(body: &Body, pick: Vec3, first: impl Into<FirstFace>) -> Option<Vec3> {
     let first = first.into();

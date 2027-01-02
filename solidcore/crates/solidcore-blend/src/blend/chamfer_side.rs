@@ -132,9 +132,10 @@ pub(crate) fn wedge_at(k: &Kernel, b: &mut Brep, e: EdgeId, t: f64) -> Result<f6
 /// degrees, the angle within which SolidCraft's tangent chain runs an edge on into the next.
 pub const SIDES_CHAIN_TURN: f64 = crate::math::PI / 90.0;
 
-/// How far apart an edge's two leans must be for [`sides_kept_along_chains`] to let that edge
-/// set its chain's side: far above the rounding of a unit normal, so that the face that leans
-/// more is the same on every copy of the body.
+/// How far apart an edge's two leans must be for [`sides_kept_along_chains`] to take the face that
+/// leans more, and to let that edge set its chain's side: far above the rounding of a unit normal,
+/// so that the face that leans more is the same on every copy of the body. Two faces nearer than
+/// that lean alike.
 pub const SIDES_LEAN_APART: f64 = 1e-9;
 
 /// [`faces_along`] for a direction that was carried from one frame to another, whose last digits
@@ -165,7 +166,10 @@ pub fn faces_along_steady(
 /// two faces with how far each leans along the chooser's direction ([`faces_along`]), kept on
 /// one side along every tangent chain the edges make.
 ///
-/// Each edge on its own takes the face that leans more (the first where both lean alike). But
+/// Each edge on its own takes the face that leans more, and its first face where both lean alike,
+/// that is by no more than [`SIDES_LEAN_APART`] apart (along a unit direction). The rim of a hole in
+/// a side face is such an edge: both its faces stand upright at its middle, and only the last digits
+/// of their normals differ, one way at one diameter and the other way at the next (#46949). But
 /// where an edge runs on into another (they share a vertex, one turns less than
 /// [`SIDES_CHAIN_TURN`] from running straight on into the other there) and they share a face,
 /// their chamfers are one chamfer, and its sizes cannot change sides at that vertex: the two
@@ -207,7 +211,7 @@ pub fn sides_kept_along_chains_tied(
     }
     let mut first: Vec<FaceId> = leans
         .iter()
-        .map(|&[(f0, l0), (f1, l1)]| if l1 > l0 { f1 } else { f0 })
+        .map(|&[(f0, l0), (f1, l1)]| if l1 - l0 > SIDES_LEAN_APART { f1 } else { f0 })
         .collect();
     let mut ends: Vec<[Option<VertexId>; 2]> = Vec::new();
     for &e in edges {
@@ -886,6 +890,30 @@ mod tests {
                 .unwrap();
         assert_eq!(first, vec![top, front]);
         assert!(sides_kept_along_chains(&k, &b, &[top_front, upright], &[top_leans]).is_err());
+    }
+
+    /// Two faces that lean alike but for the last digits are a tie, and the edge's first face takes
+    /// it whichever of them those digits favour (#46949): the top front edge of a box, given leans
+    /// that differ by rounding, by just [`SIDES_LEAN_APART`], and by ten times that, which is no tie.
+    #[test]
+    fn leans_apart_by_rounding_alone_leave_the_first_face() {
+        let mut k = Kernel::default();
+        let (mut b, e) = box_top_front(&mut k);
+        let [(f0, _), (f1, _)] = faces_along(&k, &mut b, e, Vec3::new(0.0, 0.0, 1.0)).unwrap();
+        for (l0, l1, want) in [
+            (0.0, 0.0, (f0, true)),
+            (0.0, 1.2e-16, (f0, true)),
+            (0.0, -1.2e-16, (f0, true)),
+            (0.5_f64.sqrt(), 0.5_f64.sqrt() + 1.2e-16, (f0, true)),
+            (0.0, SIDES_LEAN_APART, (f0, true)),
+            (0.0, 10.0 * SIDES_LEAN_APART, (f1, false)),
+            (0.0, -10.0 * SIDES_LEAN_APART, (f0, false)),
+            (0.0, 1.0, (f1, false)),
+        ] {
+            let (first, tied) =
+                sides_kept_along_chains_tied(&k, &b, &[e], &[[(f0, l0), (f1, l1)]]).unwrap();
+            assert_eq!((first, tied), (vec![want.0], vec![want.1]), "{l0} {l1}");
+        }
     }
 
     /// (#25844) Vertical edges on either side of the same vertical face both have tied leans

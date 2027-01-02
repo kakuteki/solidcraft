@@ -69,7 +69,7 @@ use solidcore::blend::chain_seams::{
 };
 use solidcore::blend::chain_touches::{split_smooth_touches, touches_smooth_edges};
 use solidcore::blend::chamfer_side::{
-    faces_along, faces_along_steady, sides_kept_along_chains, sides_kept_along_chains_tied,
+    self, faces_along_steady, sides_kept_along_chains, sides_kept_along_chains_tied,
     wedge_at_middle,
 };
 use solidcore::blend::closed_rim::{smooth_quarter, start_rim_at, turn_rim, RadiiLaw, RimStart};
@@ -7164,6 +7164,55 @@ pub fn no_other_run_ons() -> NoOtherRunOnsScope {
     NoOtherRunOnsScope {
         before: NO_OTHER_RUN_ONS.with(|c| c.replace(true)),
     }
+}
+
+thread_local! {
+    /// This thread's edges between faces that lean alike have their sides set by rounding
+    /// ([`sides_by_rounding`]).
+    static SIDES_BY_ROUNDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What [`sides_by_rounding`] holds: this thread's two-sided chamfers and two-distance fillets have
+/// their sides set so until it is dropped, when the setting before it comes back.
+#[derive(Debug)]
+#[must_use = "the setting holds only while the scope is kept"]
+pub struct SidesByRoundingScope {
+    before: bool,
+}
+
+impl Drop for SidesByRoundingScope {
+    fn drop(&mut self) {
+        SIDES_BY_ROUNDING.with(|c| c.set(self.before));
+    }
+}
+
+/// With `by_rounding`, every two-sided chamfer and two-distance fillet this thread makes along a
+/// direction until the returned scope is dropped has its first size where those saved before #46949
+/// have it: of two faces that lean alike but for the last digits of their normals, along the one
+/// those digits favour. With none held, or `false`, along the edge's first face, whatever the digits
+/// ([`sides_kept_along_chains`]). Faces whose leans differ by more have the same side either way.
+pub fn sides_by_rounding(by_rounding: bool) -> SidesByRoundingScope {
+    SidesByRoundingScope {
+        before: SIDES_BY_ROUNDING.with(|c| c.replace(by_rounding)),
+    }
+}
+
+/// The two faces of `e` with how far each leans along `dir`, the one that has the first size where
+/// they lean alike first: the kernel's [`chamfer_side::faces_along`], the edge's first face first,
+/// or under [`sides_by_rounding`] the one that leans more, were it by a last digit.
+fn faces_along(
+    k: &Kernel,
+    b: &mut Brep,
+    e: EdgeId,
+    dir: Vec3,
+) -> solidcore::Result<[(FaceId, f64); 2]> {
+    let [first, second] = chamfer_side::faces_along(k, b, e, dir)?;
+    let turned = second.1 > first.1 && SIDES_BY_ROUNDING.with(std::cell::Cell::get);
+    Ok(if turned {
+        [second, first]
+    } else {
+        [first, second]
+    })
 }
 
 /// How many blends this thread has run with [`EdgeOverflow::KeepEdges`] taken (a count that
@@ -15001,7 +15050,7 @@ fn faces_along_indices(
     if !b.edge_list().contains(&e) {
         return Ok(Err(Error::Argument));
     }
-    let faces = faces_along(k, b, e, Vec3::new(dir[0], dir[1], dir[2]))?;
+    let faces = chamfer_side::faces_along(k, b, e, Vec3::new(dir[0], dir[1], dir[2]))?;
     // The supplied order is mapped through the measurement copy.
     let face_order = order.map_or_else(|| b.face_list(), |o| o.faces.as_slice());
     let index = |f: FaceId| face_order.iter().position(|&g| g == f);

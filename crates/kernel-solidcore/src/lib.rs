@@ -728,6 +728,8 @@ pub use solidcore_ops::measure::frame_z_deviation;
 pub use solidcore_ops::measure::rigid_pose_delta;
 /// Variable rounds without the shorter ways past a nearly closed rim's ends, and what it holds.
 pub use solidcore_ops::{NoOtherRunOnsScope, no_other_run_ons};
+/// The sides of an older design's two-sided chamfers and two-distance fillets, and what it holds.
+pub use solidcore_ops::{SidesByRoundingScope, sides_by_rounding};
 pub use solidcore_tess::DisplayGuide;
 pub use solidcore_tess::DisplayGuidePoint;
 pub use solidcore_tess::GuidedMesh;
