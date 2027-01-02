@@ -14962,9 +14962,6 @@ impl Model {
                 digests.heals.insert(r.id, (*text, ImportHeal::Bodies(heals)));
                 stale_from = Some(stale_from.map_or(i, |s| s.min(i)));
             }
-            // What a run that failed in the kernel found is told of, but is not complete: as after a
-            // stopped run, no model is saved with it, and the next read of the file checks the parts.
-            let gave_up = run.gave_up();
             let fresh = !known && run.issues().is_some_and(|i| !i.is_empty()) && !told.iter().any(|(id, t)| *id == r.id && t == run);
             if fresh {
                 told.push((r.id, run.clone()));
@@ -14972,7 +14969,6 @@ impl Model {
             let settled = report.current().into_owned();
             r.warning = import_warning(&settled.issues.iter().map(|i| i.detail.as_str()).collect::<Vec<_>>());
             r.import_report = (!settled.issues.is_empty()).then(|| Arc::new(settled));
-            r.stale |= gave_up;
             if fresh {
                 found.push(r.id);
             }
