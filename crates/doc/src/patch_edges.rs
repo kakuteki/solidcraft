@@ -138,6 +138,9 @@ mod tests {
         for (name, copied) in [
             ("F2:along:w1|F2:face:0", "F12:along:w1|F12:face:0"),
             ("F2:along:w1|F2:loop:w1+w2+w3", "F12:along:w1|F12:loop:w1+w2+w3"),
+            // A curve called `F3` keeps its name: it is no feature.
+            ("F2:along:F3|F2:loop:F3+w2", "F12:along:F3|F12:loop:F3+w2"),
+            ("F2:along:F3|F2:loop:F3", "F12:along:F3|F12:loop:F3"),
             ("F3:blend(F2:along:w1|F2:face:0)|F3:inner(F2:face:0)", "F13:blend(F12:along:w1|F12:face:0)|F13:inner(F12:face:0)"),
         ] {
             assert_eq!(crate::persistent_name::EdgeName::parse(name).unwrap().to_string(), name);
