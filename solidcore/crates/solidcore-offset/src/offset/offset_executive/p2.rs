@@ -6958,7 +6958,6 @@ fn shell_joined_or_apart(
         };
         if !none {
             let of_whole = OpenSplits::Of(original, faces);
-            kernel.split_rims.joined_first(true);
             let made = shell_trying_clearances(kernel, &whole, options, &open, of_whole);
             kernel.split_rims.joined_first(false);
             match made {
