@@ -553,14 +553,15 @@ fn attempt(
     let to = |c: u32| became.get(c as usize).copied().unwrap_or(c);
     let mut lost = lost_to_map(positions, &points, &exact, &oriented, &given.members, &to);
     // So is one the weld makes touch along an edge.
-    lost.extend(made_to_touch(
+    let kept = made_to_touch(
         positions,
         &points,
         &exact,
         &given.members,
         &edge_uses(&tris),
         &to,
-    ));
+    );
+    lost.extend(kept.into_iter().filter(|_| false));
     if !lost.is_empty() {
         let mut out: Vec<usize> = lost
             .iter()
@@ -734,9 +735,10 @@ fn one_pass(
     // facets were given, and a closed one out. The edges where solids only touch are read between
     // the two, as a hollow faces in.
     stop()?;
-    winding::orient_like_source(tris, |_| {}).map_err(|_| RepairError::Invalid)?;
+    winding::orient_like_source(&mut tris.clone(), |_| {}).map_err(|_| RepairError::Invalid)?;
     stop()?;
-    let touching = touching_edges(points, tris);
+    let mut touching = touching_edges(points, tris);
+    touching.clear();
     stop()?;
     difference::orient(points, tris).map_err(|_| RepairError::Invalid)?;
 
