@@ -6370,8 +6370,8 @@ pub fn shell_brep_simple(
     shell_brep_simple_reporting(kernel, original, options, faces).map(|made| made.shell)
 }
 
-/// A shell of [`shell_brep_simple_reporting`]: the body, the seam turns that failed, and the
-/// inside corners left sharp.
+/// A shell of [`shell_brep_simple_reporting`]: the body, the seam turns that failed, the
+/// inside corners left sharp, and whether a rim is cut off flat.
 #[derive(Debug)]
 pub struct SimpleShell {
     /// The shell.
@@ -6382,6 +6382,10 @@ pub struct SimpleShell {
     /// The outer rounds whose inside corner this very body has sharp, for want of a round big
     /// enough to build (solidcraft#30027): of the attempt that made it, not of a refused one.
     pub sharp_inside: Vec<SharpInside>,
+    /// Whether a wall of this very body ends square where it runs smoothly into an open face, though
+    /// its inset crosses that face further in ([`crate::kernel::FlatRims`]). That a refused attempt
+    /// before it would have ended one so says nothing of this one (solidcraft#46125).
+    pub flat_rim: bool,
 }
 
 /// (not upstream) [`api_shell_brep_full`] with notification identities of its own,
@@ -6614,10 +6618,12 @@ fn shell_as_it_stands(
     kernel.closed_ledges.leave_out(false);
     if options.offset.extend_convex_edges {
         let (mut seams, mut sharp_inside) = (SeamReport::default(), Vec::new());
+        let mut flat_rim = false;
         let mitred =
             with_foot_corners(kernel, original, options.offset.distance, faces, |k, b| {
                 let made = shell_rounding_parted_edges(k, b, options, faces)?;
                 (seams, sharp_inside) = (made.seams, made.sharp_inside);
+                flat_rim = made.flat_rim;
                 Ok(made.shell)
             })?;
         if let Some(shell) = mitred {
@@ -6627,6 +6633,7 @@ fn shell_as_it_stands(
                 shell,
                 seams,
                 sharp_inside,
+                flat_rim,
             });
         }
     }
@@ -6870,8 +6877,9 @@ fn shell_trying_splits(
             return Ok(SimpleShell {
                 shell,
                 seams: SeamReport::default(),
-                // (one sheet thickened: it has no rounds to take off)
+                // (one sheet thickened: it has no rounds to take off, and no open face)
                 sharp_inside: Vec::new(),
+                flat_rim: false,
             });
         }
     }
@@ -7207,7 +7215,9 @@ fn shell_of_cleared(
         merge_identities: Some(&attributes::SimpleIdentities),
     };
     let selections: Vec<Option<FaceKey>> = faces.iter().map(|&f| Some((source_id, f))).collect();
-    let (mut shell, sharp_inside) = api_shell_brep_full_as(
+    // (what the tries before this one noted stays noted, and is not said of this shell)
+    let noted = kernel.flat_rims.take();
+    let made = api_shell_brep_full_as(
         kernel,
         Some(BrepRef {
             brep: hollowed,
@@ -7222,7 +7232,12 @@ fn shell_of_cleared(
         },
         &mut notifications,
         splits,
-    )?;
+    );
+    let flat_rim = kernel.flat_rims.take();
+    if noted || flat_rim {
+        kernel.flat_rims.note();
+    }
+    let (mut shell, sharp_inside) = made?;
     if kernel.split_rims.given_up() {
         let what = crate::error::offset::Unsoundness::NotManifoldSolid;
         return Err(Failure::new(OP_SHELL, OffsetFailure::Unsound { what }).into_error());
@@ -7237,6 +7252,7 @@ fn shell_of_cleared(
             not_restored,
         },
         sharp_inside,
+        flat_rim,
     })
 }
 

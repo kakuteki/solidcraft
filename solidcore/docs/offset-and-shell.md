@@ -1778,18 +1778,27 @@ the answer, its refusal too: the ways tried next in `thin_features.rs` hang on t
 
 Where only some of a split dome's pieces are open, the split is a side of the open piece's strip,
 beside which the dome goes on as a wall. The open piece holds the strip where that side runs from
-the rim to past the crossing, which is asked of the wall's offset: the side's two ends lie on
-different sides of it (`parted_by_the_offset`, `reach/opening_sides.rs`). The straight distance says
-less. The top of a half ball is r from its rim and the crossing sqrt(2 r t), so from t = r / 2 on the
-top reads as nearer, though it lies above. The side may start at any piece of the rim, as a seam of
-the wall parts it too (`one_open_half_of_a_split_dome_keeps_its_rim`). Open pieces that were not
-joined, as the two on either side of the ball's own seam, are such sides to each other, and each is
-mated over its own part of the rim. They keep their rims together or not at all
+the rim to past the crossing, which is asked of the wall's offset: a place of the side lies across it
+from the rim (`past_the_offset`, `reach/opening_sides.rs`). The straight distance says less. The top
+of a half ball is r from its rim and the crossing sqrt(2 r t), so from t = r / 2 on the top reads as
+nearer, though it lies above. The side may come in several edges, which are followed in its plane
+(`SplitAt::split_from`, `reach/opening.rs`): the ball's own seam runs across it on a pin that leans,
+or the ball's pole lies on it, and the first edge can end below the crossing
+(`one_open_half_of_a_dome_keeps_its_rim_on_a_pin_that_lies_or_leans`). The side may start at any
+piece of the rim, as a seam of the wall parts it too
+(`one_open_half_of_a_split_dome_keeps_its_rim`). Open pieces that were not joined, as the two on
+either side of the ball's own seam, are such sides to each other, and each is mated over its own
+part of the rim. They keep their rims together or not at all
 (`open_splits::kept_to_splits`): where a flat or a hole in one of them is in the way of its crossing,
 the rim is cut off beside the others too, as a rim kept beside one and cut off beside the next do not
 close. A flat or a round hole beside the open piece is then filled and the shell made again
 (`FlatRims`, above), and the filled body's open half keeps its rim up to the splits
-(`an_open_half_of_a_dome_beside_a_cut_keeps_its_rim`).
+(`an_open_half_of_a_dome_beside_a_cut_keeps_its_rim`). Whether its rim is whole is asked of the try
+that made the shell (`SimpleShell::flat_rim`), not of one refused before it. The wall is looked at
+over the pieces of one surface together (`wall_room::wall_kept`): near the top of the dome the hollow
+of the open half comes near every piece of the closed one, and only the piece at the split has that
+edge. Where the split runs into the cut the rim stays cut off: what fills the cut is given to one
+side of the split only.
 
 Splits are taken so only where the rim ends at one at both its ends, and only where they run square
 to it (`SplitAt::ends`, `reach/opening.rs`). One beside the dome's axis runs past the end of the

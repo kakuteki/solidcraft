@@ -11,8 +11,8 @@ use solidcore::query::api_queries::{edge_closest_point, face_bounding_box};
 use super::{local_events, Decided, EventKind, LocalEvents, Unclassified};
 use super::{
     offset_faces, offset_faces_with, offset_sheet, offset_sheet_with, offset_solid, shell,
-    shell_noted, shell_with, thicken, thicken_closed, thicken_with, transform_face,
-    transform_face_with, Motion, ShellRules,
+    shell_with, thicken, thicken_closed, thicken_with, transform_face, transform_face_with, Motion,
+    ShellRules,
 };
 use crate::blend::{blend, Blend, Corners};
 use crate::session::{self, run};
@@ -6599,7 +6599,9 @@ fn lying(along: [f64; 3], beside: [f64; 3]) -> ([[f64; 4]; 4], [[f64; 4]; 4]) {
 /// poles are along Z wherever the pin points, so here they are on the rim of its dome or near it,
 /// where on an upright pin they are as far from it as can be: the steps beside the open half then
 /// failed the body check, and the shell was refused, behind a thin wall too, where no split is in the
-/// rim's way. Each pin is made and split upright, its ball turned the other way, and is then laid down.
+/// rim's way. On the pin that leans the split at 90 degrees runs through the ball's pole, 53 degrees up
+/// from the rim: it is two edges, and behind the thickest wall the inner side meets the ball above the
+/// first. Each pin is made and split upright, its ball turned the other way, and is then laid down.
 #[test]
 fn one_open_half_of_a_dome_keeps_its_rim_on_a_pin_that_lies_or_leans() {
     all_fixes();
@@ -6652,7 +6654,8 @@ fn one_open_half_of_a_dome_keeps_its_rim_on_a_pin_that_lies_or_leans() {
 /// Two neighbouring quarters of a dome open, on a pin that lies along X or leans to +Y and has a hole
 /// across it below the dome (#46125). The quarters are made one face, whose seam goes to a split,
 /// and the seams can then be turned clear of the hole for another try at the shell. The rim the join
-/// kept is kept in that try too, or a flat one in its place is refused.
+/// kept is kept in that try too, or a flat one in its place is refused. On the pin that leans the
+/// ball's own seam runs across the splits at 20, 68 and 110 degrees, which leaves two edges of each.
 #[test]
 #[allow(clippy::disallowed_methods)] // the test's own input, not ops geometry
 fn open_quarters_of_a_dome_keep_their_rim_above_a_hole_across_a_pin_that_lies_or_leans() {
@@ -6699,58 +6702,69 @@ fn open_quarters_of_a_dome_keep_their_rim_above_a_hole_across_a_pin_that_lies_or
 /// cut in one of them: both keep their rim, or neither. Filled, the dome keeps it at the splits, and
 /// the cut, grown by the wall, is taken out of that hollow.
 ///
-/// The flat is upright, `off` the axis, and the hole runs down to z = 8, both towards 300 degrees. Each
-/// volume is worked out without the kernel, by integrating over the angle about the axis or the
-/// distance from it: the hollow is what lies within r 4 - t and a wall clear of the cut, from z = t up
-/// to the ball moved in, and over the open half up to the ball.
+/// Open from 150, the closed half is two faces, parted by that seam. Near the top the hollow comes
+/// nearer than the wall to both, and only one of them is beside the open half there.
+///
+/// The flat is upright, `off` the axis, and the hole runs down to z = 8, each towards the angle given
+/// first. No split runs into the cut, whose fill would go to one side of the split
+/// (`a_split_that_ends_no_rim_is_shelled_as_before`). Each volume is worked out without the kernel, by
+/// integrating over the angle about the axis or the distance from it: the hollow is what lies within
+/// r 4 - t and a wall clear of the cut, from z = t up to the ball moved in, and over the open half up
+/// to the ball.
 #[test]
+#[allow(clippy::disallowed_methods)] // the test's own input, not ops geometry
 fn an_open_half_of_a_dome_beside_a_cut_keeps_its_rim() {
     all_fixes();
-    let towards = 300.0 * PI / 180.0;
-    let hole = || {
+    let hole = |towards: f64| {
         let (s, c) = det::sin_cos(towards);
         make_cylinder([2.6 * c, 2.6 * s, 8.0], 0.4, 10.0).unwrap()
     };
     let mut wrong = Vec::new();
-    for (off, from, t, want) in [
-        (Some(3.8), 225.0, 1.0, 306.124_375_580_511),
-        (Some(3.8), 225.0, 1.9, 488.263_643_845_308),
-        (Some(3.8), 225.0, 2.5, 565.199_217_381_708),
-        (Some(3.8), 150.0, 1.0, 306.124_375_580_511),
-        (Some(3.8), 45.0, 1.0, 305.518_602_371_361),
-        (Some(3.4), 225.0, 1.0, 304.535_257_405_921),
-        (Some(3.4), 150.0, 1.0, 304.446_156_770_293),
-        (Some(3.4), 150.0, 2.2, 525.051_311_142_911),
-        (None, 225.0, 1.0, 328.055_955_321_397),
-        (None, 225.0, 2.2, 563.846_879_899_290),
-        (None, 150.0, 1.0, 327.962_070_314_022),
+    for (off, degrees, from, t, want) in [
+        (Some(3.8), 300.0, 225.0, 1.0, 306.124_375_580_511),
+        (Some(3.8), 300.0, 225.0, 1.9, 488.263_643_845_308),
+        (Some(3.8), 300.0, 225.0, 2.5, 565.199_217_381_708),
+        (Some(3.8), 300.0, 150.0, 1.0, 306.124_375_580_511),
+        (Some(3.8), 300.0, 45.0, 1.0, 305.518_602_371_361),
+        (Some(3.4), 300.0, 225.0, 1.0, 304.535_257_405_921),
+        (Some(3.4), 240.0, 150.0, 1.0, 304.535_257_405_921),
+        (Some(3.4), 240.0, 150.0, 2.2, 525.425_451_789_174),
+        (None, 300.0, 225.0, 1.0, 328.055_955_321_397),
+        (None, 300.0, 225.0, 2.2, 563.846_879_899_290),
+        (None, 300.0, 150.0, 1.0, 327.962_070_314_022),
     ] {
-        let cut = off.map_or_else(hole, |off| beyond_flat(towards, off, 0.0));
+        let towards = degrees * PI / 180.0;
+        let cut = off.map_or_else(|| hole(towards), |off| beyond_flat(towards, off, 0.0));
         let b = dome_split(less(turned_pin(4.0, 35.1), cut), upright_plane(from, 0.0));
         let b = read_back(&b);
         let o = order(&b);
         let open = dome_between(&b, &o, 4.0, from, from + 180.0);
-        let what = match shell(&b, &o, &open, -t) {
-            Err(e) => format!("refused: {e:?}"),
-            Ok(()) => {
-                let failures = b.check(crate::CheckLevel::All).unwrap().failures;
-                let v = volume(&b);
-                if b.is_manifold_solid().unwrap() && failures == 0 && rel(v, want) < 1e-9 {
-                    continue;
-                }
-                format!("{v}, not {want}, {failures} failures")
+        let what = if let Err(e) = shell(&b, &o, &open, -t) {
+            format!("refused: {e:?}")
+        } else {
+            let failures = b.check(crate::CheckLevel::All).unwrap().failures;
+            let v = volume(&b);
+            if b.is_manifold_solid().unwrap() && failures == 0 && rel(v, want) < 1e-9 {
+                continue;
             }
+            format!("{v}, not {want}, {failures} failures")
         };
-        let cut = off.map_or("hole".into(), |off| format!("flat at {off}"));
-        wrong.push(format!("{cut}, open from {from}, wall {t}: {what}"));
+        let cut = off.map_or_else(|| String::from("hole"), |off| format!("flat at {off}"));
+        wrong.push(format!(
+            "{cut} towards {degrees}, open from {from}, wall {t}: {what}"
+        ));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A way to shell a body at some of its faces.
+type Shelling<'a> = &'a dyn Fn(&Body, &Order, &[usize]) -> super::Result<()>;
+
 /// Where a split does not end a rim that an open part can keep, the shell is the one made before
 /// any split did (#46125), with as many faces: a dome split beside its axis, where the split runs
-/// past the end of the side's offset (#46154), and a whole dome with the half of the side below it
-/// open too, where nothing past the split bounds the dome.
+/// past the end of the side's offset (#46154), a whole dome with the half of the side below it
+/// open too, where nothing past the split bounds the dome, and an open half whose split runs into a
+/// flat, where the rim stays cut off.
 #[test]
 #[allow(clippy::disallowed_methods)] // the test's own picks, not ops geometry
 fn a_split_that_ends_no_rim_is_shelled_as_before() {
@@ -6784,8 +6798,14 @@ fn a_split_that_ends_no_rim_is_shelled_as_before() {
         .collect();
     picks.push([0.0, 4.0, 5.0]);
     cases.push(("whole dome and half the side".into(), b, picks, 2.5));
+    for t in [1.0, 2.2] {
+        let flat = beyond_flat(300.0 * PI / 180.0, 3.4, 0.0);
+        let b = dome_split(less(turned_pin(4.0, 35.1), flat), upright_plane(150.0, 0.0));
+        let picks = [160.0, 200.0, 240.0].map(|w| at(20.0, w)).to_vec();
+        cases.push((format!("split into a flat, wall {t}"), b, picks, t));
+    }
     for (what, b, picks, t) in cases {
-        let shelled = |by: &dyn Fn(&Body, &Order, &[usize]) -> super::Result<()>| {
+        let shelled = |by: Shelling<'_>| {
             let b = read_back(&b);
             let o = order(&b);
             let mut open: Vec<usize> = picks.iter().map(|&p| through(&b, &o, p)).collect();
@@ -6796,7 +6816,7 @@ fn a_split_that_ends_no_rim_is_shelled_as_before() {
         };
         // outside `session::settling_split_rims` no split is taken for the end of a rim
         let before = shelled(&|b, o, open| {
-            shell_noted(b, o, open, -t, Contract::Proved, ShellRules::Usual).map(|_| ())
+            super::shell_noted(b, o, open, -t, Contract::Proved, ShellRules::Usual).map(|_| ())
         });
         let now = shelled(&|b, o, open| shell(b, o, open, -t));
         assert_eq!(now.0, before.0, "{what}");
@@ -6911,16 +6931,15 @@ fn an_open_half_of_a_band_below_the_meeting_is_still_bridged() {
         let open = dome_between(&b, &o, 4.0, from, from + part);
         assert_eq!(open.len(), faces, "{part} degrees from {from}");
         let want = closed - (ball(4.0, 0.5) - ball(3.0, 0.5)) * part / 360.0;
-        let what = match shell(&b, &o, &open, -1.0) {
-            Err(e) => format!("refused: {e:?}"),
-            Ok(_) => {
-                let failures = b.check(crate::CheckLevel::All).unwrap().failures;
-                let v = volume(&b);
-                if b.is_manifold_solid().unwrap() && failures == 0 && rel(v, want) < 1e-9 {
-                    continue;
-                }
-                format!("{v}, not {want}, {failures} failures")
+        let what = if let Err(e) = shell(&b, &o, &open, -1.0) {
+            format!("refused: {e:?}")
+        } else {
+            let failures = b.check(crate::CheckLevel::All).unwrap().failures;
+            let v = volume(&b);
+            if b.is_manifold_solid().unwrap() && failures == 0 && rel(v, want) < 1e-9 {
+                continue;
             }
+            format!("{v}, not {want}, {failures} failures")
         };
         wrong.push(format!("{part} degrees open from {from}: {what}"));
     }

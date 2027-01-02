@@ -52,7 +52,7 @@
 
 use std::collections::BTreeSet;
 
-use super::opening_sides::{cut_off_at_both_ends, one_surface, parted_by_the_offset, InsetOf};
+use super::opening_sides::{cut_off_at_both_ends, one_surface, past_the_offset, InsetOf};
 use super::{
     along_line, edge_nurbs, edge_pieces, euclidean, exact_class, interval_maximum, mean_value,
     plan_of, plane_trace, point_and_tangent, quadric, roots, round_up, sqrt, Di, Dv, Exact,
@@ -424,9 +424,9 @@ impl SplitAt<'_> {
     ///   the open face's surface is in `open` or a wall with an inset of its own;
     /// - beside the split no edge lies between two open faces. Where the wall ends at the split as
     ///   the open face does, and both go on open, nothing past it bounds the strip;
-    /// - the split runs to the other side of the wall's offset ([`parted_by_the_offset`]), so it
-    ///   meets the crossing, and it runs square to the rim ([`square_to`]), so it does where the
-    ///   wall's offset ends. A dome split beside its axis runs past that point
+    /// - the split, followed over the edges it comes in ([`Self::split_from`]), runs to the other
+    ///   side of the wall's offset, so it meets the crossing, and it runs square to the rim, so it
+    ///   does where the wall's offset ends. A dome split beside its axis runs past that point
     ///   (solidcraft#46154).
     ///
     /// # Errors
@@ -443,39 +443,105 @@ impl SplitAt<'_> {
         edges: &[EdgeId],
     ) -> Result<Vec<EdgeId>> {
         let none = Ok(Vec::new());
-        let mut splits = Vec::new();
+        let mut first = Vec::new();
         for &x in edges {
             let faces = edge::faces(b, x, None)?;
-            let mut goes_on = false;
-            for &f in &faces {
-                if f == self.face || one_surface(k, b, f, wall)? {
-                    continue;
-                }
-                let bounded = self.open.contains(&f) || (self.inset)(b, f)?.is_some();
-                if !(bounded && one_surface(k, b, f, self.face)?) {
-                    return none;
-                }
-                goes_on = true;
-            }
+            let Some(goes_on) = self.goes_on(k, b, wall, &faces)? else {
+                return none;
+            };
             if goes_on && faces.contains(&self.face) {
-                splits.push(x);
+                first.push(x);
             } else if faces.len() > 1 && faces.iter().all(|f| self.open.contains(f)) {
                 return none;
             }
         }
-        for &split in &splits {
-            let end = match edge::start_end_vertices(b, split)? {
-                (Some(s), Some(z)) if s == v && z != v => z,
-                (Some(s), Some(z)) if z == v && s != v => s,
-                _ => return none,
-            };
-            if !(parted_by_the_offset(b, self.section, v, end, self.tolerance)?
-                && square_to(b, piece, v, split, self.tolerance)?)
-            {
+        let mut splits = Vec::new();
+        for split in first {
+            let Some(edges) = self.split_from(k, b, wall, (piece, v), split)? else {
                 return none;
-            }
+            };
+            splits.extend(edges);
         }
         Ok(splits)
+    }
+
+    /// Whether the open face's surface goes on in one of `faces`, those of an edge, besides the open
+    /// face itself; `None` where one of them is not on that surface nor on that of `wall`, or is
+    /// neither in `open` nor a wall with an inset of its own.
+    ///
+    /// # Errors
+    ///
+    /// Those of the surfaces' comparison and of the insets.
+    fn goes_on(
+        &self,
+        k: &Kernel,
+        b: &Brep,
+        wall: FaceId,
+        faces: &[FaceId],
+    ) -> Result<Option<bool>> {
+        let mut goes_on = false;
+        for &f in faces {
+            if f == self.face || one_surface(k, b, f, wall)? {
+                continue;
+            }
+            let bounded = self.open.contains(&f) || (self.inset)(b, f)?.is_some();
+            if !(bounded && one_surface(k, b, f, self.face)?) {
+                return Ok(None);
+            }
+            goes_on = true;
+        }
+        Ok(Some(goes_on))
+    }
+
+    /// The edges of the split of the open face that starts with `first` at the vertex `v` of
+    /// `piece`, a piece of its rim: from vertex to vertex, those past which the face's surface goes
+    /// on ([`Self::goes_on`]) and that lie in the plane square to the rim at `v` ([`square_to`]).
+    /// `None` where none of them reaches the other side of the wall's offset ([`past_the_offset`]).
+    ///
+    /// The ball's own seam can run across a split or along it, and on a pin that leans its pole can
+    /// lie on one. The split comes in several edges then, and the first can end below the crossing.
+    ///
+    /// Bounds: no recursion; each round takes an edge of the face or is the last.
+    ///
+    /// # Errors
+    ///
+    /// Those of the topology, of [`Self::goes_on`], of [`square_to`] and of [`past_the_offset`].
+    fn split_from(
+        &self,
+        k: &Kernel,
+        b: &Brep,
+        wall: FaceId,
+        (piece, v): (EdgeId, VertexId),
+        first: EdgeId,
+    ) -> Result<Option<Vec<EdgeId>>> {
+        let mut split: Vec<EdgeId> = Vec::new();
+        let mut past = false;
+        let (mut at, mut next) = (v, Some(first));
+        while let Some(e) = next.take() {
+            let end = match edge::start_end_vertices(b, e)? {
+                (Some(s), Some(z)) if s == at && z != at => z,
+                (Some(s), Some(z)) if z == at && s != at => s,
+                _ => break,
+            };
+            if !square_to(b, piece, v, e, self.tolerance)? {
+                break;
+            }
+            past = past || past_the_offset(k, b, self.section, (v, e), self.tolerance)?;
+            split.push(e);
+            at = end;
+            for x in vertex::edges(b, at, None)? {
+                let faces = edge::faces(b, x, None)?;
+                if !split.contains(&x)
+                    && faces.contains(&self.face)
+                    && self.goes_on(k, b, wall, &faces)? == Some(true)
+                    && square_to(b, piece, v, x, self.tolerance)?
+                {
+                    next = Some(x);
+                    break;
+                }
+            }
+        }
+        Ok(past.then_some(split))
     }
 }
 

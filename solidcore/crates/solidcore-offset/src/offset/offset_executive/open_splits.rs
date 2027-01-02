@@ -559,13 +559,30 @@ fn is_sphere(b: &Brep, face: FaceId) -> Result<bool> {
 }
 
 /// `face` and the faces of `b` on its surface that edges between such faces lead to from it.
+fn pieces_of(k: &Kernel, b: &Brep, face: FaceId) -> Result<BTreeSet<FaceId>> {
+    pieces_among(k, b, face, |_| true)
+}
+
+/// `face` and the faces of `b` on its surface, all of them such as `among` takes, that edges between
+/// such faces lead to from it.
 ///
 /// Bounds: no recursion; each round takes a face in or is the last.
-fn pieces_of(k: &Kernel, b: &Brep, face: FaceId) -> Result<BTreeSet<FaceId>> {
+///
+/// # Errors
+///
+/// Those of listing `b`'s edges and of the surfaces' comparison.
+pub(in crate::offset) fn pieces_among(
+    k: &Kernel,
+    b: &Brep,
+    face: FaceId,
+    among: impl Fn(FaceId) -> bool,
+) -> Result<BTreeSet<FaceId>> {
     let mut beside = Vec::new();
     for e in bp1::edges(b, None)? {
         if let &[f, g] = edge::faces(b, e, None)?.as_slice() {
-            beside.push((f, g));
+            if among(f) && among(g) {
+                beside.push((f, g));
+            }
         }
     }
     let mut pieces = BTreeSet::from([face]);
