@@ -1873,6 +1873,48 @@ fn an_angle_kept_in_radians_takes_a_typed_decimal_point() {
     assert!((radians.to_degrees() + 3.7).abs() < 1e-9, "typed -3.7, the angle is {}", radians.to_degrees());
 }
 
+/// The number fields with the owner of the test above, which gives back a hair off the value set.
+#[test]
+fn a_number_typed_a_key_at_a_time_when_its_owner_keeps_radians() {
+    let fields: [(&str, &dyn Fn(&mut Ui, &mut f64) -> egui::Response); 3] = [
+        ("number_field", &|ui, v| number_field(ui, v, -360.0..=360.0, 1.0, "°")),
+        ("number_field_preserving", &|ui, v| number_field_preserving(ui, v, -360.0..=360.0, 1.0, "°")),
+        ("compact_number_field", &|ui, v| compact_number_field(ui, v, -360.0..=360.0, 1.0, "°")),
+    ];
+    let mut wrong = Vec::new();
+    for (name, add) in fields {
+        let ctx = crate::test_support::context();
+        let radians = Cell::new(0.0_f64);
+        let mut draw = |ui: &mut Ui| {
+            row(ui, "Value", |ui| {
+                let mut degrees = radians.get().to_degrees();
+                if add(ui, &mut degrees).changed() {
+                    radians.set(degrees.to_radians());
+                }
+            });
+        };
+        frame(&ctx, vec![], &mut draw);
+        let at = registry::rect_of("dialog:widget:Value").unwrap().center();
+        frame(&ctx, pointer(at, true), &mut draw);
+        frame(&ctx, pointer(at, false), &mut draw);
+        let mut keys = Vec::new();
+        for typed in ["3", ".", "7"] {
+            frame(&ctx, vec![egui::Event::Text(typed.into())], &mut draw);
+            let output = frame_output(&ctx, vec![], &mut draw);
+            let field = registry::rect_of("dialog:widget:Value").unwrap();
+            let shown: String = text_shapes(&output)
+                .filter(|text| field.contains(text.galley.rect.translate(text.pos.to_vec2()).center()))
+                .map(|text| text.galley.text())
+                .collect();
+            keys.push(format!("    {typed:?}: the field reads {shown:?}, the value is {:?}", radians.get().to_degrees()));
+        }
+        if (radians.get().to_degrees() - 3.7).abs() > 1e-9 {
+            wrong.push(format!("  {name}: 3.7 typed\n{}", keys.join("\n")));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
 #[test]
 fn bounded_name_editor_keeps_unicode_character_cap() {
     let ctx = crate::test_support::context();
