@@ -1709,3 +1709,103 @@ fn a_corner_rounded_and_a_resize_leave_the_extended_side_of_a_patch() {
     assert_bounds(&mut s, "Sheet", [0.0, 0.0, 0.0, 20.04, 34.03, 0.0]);
     assert_eq!(said(&mut s, "Extend1"), "");
 }
+
+/// A floor 40 by `D` (30) and a wall 40 by `H` (20) on its far side, two loops of a 3D sketch with the line `w3`
+/// between them, patched. The design is saved, opened with `change` made to it, and the two are stitched into `Sewn`.
+fn floor_and_wall(change: impl FnOnce(&mut Value)) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "D", "expression": "30 mm"}));
+    run(&mut s, "parameters.add", json!({"name": "H", "expression": "20 mm"}));
+    run(&mut s, "sketch.create3d", json!({"name": "S"}));
+    run(&mut s, "sketch.line3d", json!({"points": [[0, 0, 0], [40, 0, 0], [40, "D", 0], [0, "D", 0], [0, 0, 0]]}));
+    run(&mut s, "sketch.line3d", json!({"points": [[40, "D", 0], [40, "D", "H"], [0, "D", "H"], [0, "D", 0]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "surface.patch", json!({"sketch": "S", "profiles_3d": [0, 1], "body_name": "P"}));
+    let mut s = saved_and_opened(&s, change);
+    run(&mut s, "surface.stitch", json!({"bodies": ["P", "P (2)"], "body_name": "Sewn"}));
+    s
+}
+
+/// The sewn floor and wall thickened by 2 into body `T`, with the top edge of the floor's near side rounded by 0.5.
+fn sewn_thickened_and_rounded(s: &mut Session) {
+    run(s, "surface.thicken", json!({"bodies": ["Sewn"], "thickness": 2, "body_name": "T"}));
+    near_side_rounded(s);
+}
+
+/// The lines each Patch names its faces by.
+fn lines_around(s: &Session) -> Vec<Vec<Vec<String>>> {
+    let of = |f: &solidcraft_doc::Feature| match &f.kind {
+        solidcraft_doc::FeatureKind::Patch { facets, .. } => Some(facets.clone()),
+        _ => None,
+    };
+    s.doc.features.iter().filter_map(of).collect()
+}
+
+/// A Patch of 3D loops names its faces by the lines around them (#45098) and its free edges by the line each
+/// runs along (#37049). Stitched, a free edge keeps both, and so does the wall Thicken makes there. With the floor
+/// made 90 deep or the wall 100 high, more than twice their width of 40, the edges would be numbered along another
+/// axis: the round stays on the near side and the added 5 mm at the top, where 0.80.0 loses the one and can't build
+/// the other. So too when saved and opened before the change. A copy of the Patch names its edges so as well.
+#[test]
+fn a_stitched_patch_of_3d_loops_keeps_the_lines_of_its_free_edges() {
+    let (floor, wall) = ("F2:loop:w1+w2+w3+w4", "F2:loop:w3+w5+w6+w7");
+    let mut made = floor_and_wall(|_| {});
+    sewn_thickened_and_rounded(&mut made);
+    assert_eq!(kept(&made, "Fillet1").1, [format!("F4:blend(F2:along:w1|{floor})|F4:inner({floor})")]);
+    assert!(walls(&mut made).contains(&format!("F4:blend(F2:along:w6|{wall})")), "{:?}", walls(&mut made));
+    let opened = saved_and_opened(&made, |_| {});
+    for (how, mut s) in [("as made", made), ("opened", opened)] {
+        assert_round_is_near(&mut s, 40.0, how);
+        set(&mut s, "D", "90 mm");
+        assert_round_is_near(&mut s, 40.0, &format!("{how}, deeper"));
+        run(&mut s, "timeline.copy", json!({"features": ["S", "Patch1"]}));
+        run(&mut s, "timeline.paste", json!({"translate": [100, 0, 0]}));
+        let lines = lines_around(&s);
+        assert_eq!((marked(&s), lines.len()), (2, 2), "{how}");
+        assert_eq!(lines[0], lines[1], "{how}");
+    }
+
+    let mut made = floor_and_wall(|_| {});
+    run(&mut made, "surface.extend", json!({"body": "Sewn", "edges": [[20, 30, 20]], "distance": 5}));
+    assert_eq!(kept(&made, "Extend1").1, [format!("F2:along:w6|{wall}")]);
+    let opened = saved_and_opened(&made, |_| {});
+    for mut s in [made, opened] {
+        assert_bounds(&mut s, "Sewn", [0.0, 0.0, 0.0, 40.0, 30.0, 25.0]);
+        set(&mut s, "H", "100 mm");
+        assert_bounds(&mut s, "Sewn", [0.0, 0.0, 0.0, 40.0, 30.0, 105.0]);
+        assert_eq!(said(&mut s, "Extend1"), "");
+    }
+}
+
+/// A Patch of 3D loops saved with names for its faces but no mark for its edges, and one saved with neither, as releases
+/// up to 0.80.0 did: each opens, rebuilds, is edited and copied as it is, its edges by their numbers, and is saved
+/// as it was.
+#[test]
+fn an_older_patch_of_3d_loops_keeps_its_names_stitched() {
+    for (named, [floor, wall]) in [(true, ["F2:loop:w1+w2+w3+w4", "F2:loop:w3+w5+w6+w7"]), (false, ["F2:face:0#1", "F2:face:0#2"])] {
+        let mut s = floor_and_wall(|doc| {
+            without_the_mark(doc);
+            if !named {
+                let patch = doc["features"].as_array_mut().unwrap().last_mut().unwrap();
+                assert!(patch.as_object_mut().unwrap().remove("facets").is_some());
+            }
+        });
+        sewn_thickened_and_rounded(&mut s);
+        let lines = lines_around(&s);
+        assert_eq!((marked(&s), lines.len(), lines[0].len()), (0, 1, if named { 2 } else { 0 }));
+        assert_eq!(kept(&s, "Fillet1").1, [format!("F4:blend({floor}~2)|F4:inner({floor})")]);
+        let was = walls(&mut s);
+        assert!(was.contains(&format!("F4:blend({wall}~2)")), "{was:?}");
+        let again = saved_and_opened(&s, |_| {});
+        assert_eq!(again.doc.to_json(), s.doc.to_json(), "named {named}");
+        for (how, mut s) in [("as made", s), ("opened", again)] {
+            redefine(&mut s, "Patch1", "surface.patch", &json!({"sketch": "S", "profiles_3d": [0, 1], "body_name": "P"}));
+            set(&mut s, "H", "25 mm");
+            assert_eq!(walls(&mut s), was, "named {named}, {how}");
+            assert_round_is_near(&mut s, 40.0, how);
+            run(&mut s, "timeline.copy", json!({"features": ["S", "Patch1"]}));
+            run(&mut s, "timeline.paste", json!({"translate": [100, 0, 0]}));
+            assert_eq!((marked(&s), lines_around(&s)), (0, vec![lines[0].clone(); 2]), "named {named}, {how}");
+        }
+    }
+}
