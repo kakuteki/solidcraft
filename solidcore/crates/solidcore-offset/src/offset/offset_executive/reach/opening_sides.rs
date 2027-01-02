@@ -497,6 +497,48 @@ fn side(
     }))
 }
 
+/// In how many parts [`past_the_offset`] looks at an edge. Half a great circle from rim to rim is
+/// looked at every 2.8 degrees, so one over the top of a ball is found past any offset wider than a
+/// fortieth of the ball.
+const LOOKS_PAST: u32 = 64;
+
+/// Whether a place of the edge `e` lies on the other side of the wall's offset of `section` than the
+/// vertex `v`, both more than `tolerance` from it. The way on the open face's surface from `v`, on the
+/// rim, to that place then meets the crossing, which is where that surface and the offset meet. Both
+/// ends of `e` can lie on the side of `v`, where it runs over the top of a dome.
+///
+/// # Errors
+///
+/// Those of the vertex and of the edge's curve.
+pub(super) fn past_the_offset(
+    k: &Kernel,
+    b: &Brep,
+    section: &Section,
+    (v, e): (VertexId, EdgeId),
+    tolerance: f64,
+) -> Result<bool> {
+    let Some(rim) = height(section.moved(), Dv::constant(vertex::point(b, v)?)) else {
+        return Ok(false);
+    };
+    let Some(curve) = edge::curve(b, e)? else {
+        return Ok(false);
+    };
+    let span = edge::interval(b, e)?;
+    for i in 0..=LOOKS_PAST {
+        let part = f64::from(i) / f64::from(LOOKS_PAST);
+        let at = curve.evaluate_point(k, span.evaluate(part))?;
+        let Some(there) = height(section.moved(), Dv::constant(at)) else {
+            return Ok(false);
+        };
+        if (rim.v.lo > tolerance && there.v.hi < -tolerance)
+            || (rim.v.hi < -tolerance && there.v.lo > tolerance)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The signed distance of `x` from a plane, cone, cylinder or sphere: along the plane's normal
 /// as its label gives it, else away from the axis or centre. `None` for another class.
 fn height(surface: &Exact, x: Dv) -> Option<Di> {
