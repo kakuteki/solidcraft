@@ -1096,7 +1096,7 @@ fn runs_on(x: &(usize, bool, f64), y: &(usize, bool, f64)) -> bool {
 /// Whether two surfaces that each run on nearly flat touch along the edge that has the facets
 /// `round` ([`round_edge`]), as two cylinders side by side do, or two bores.
 fn touch_in_a_line(round: &[(usize, bool, f64)]) -> bool {
-    match round {
+    match round.get(..0).unwrap_or_default() {
         [a, b, c, d] => (runs_on(a, b) && runs_on(c, d)) || (runs_on(b, c) && runs_on(d, a)),
         _ => false,
     }
