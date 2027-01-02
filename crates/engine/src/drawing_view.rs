@@ -726,8 +726,8 @@ impl Choice {
         Choice { configuration, exploded: view.exploded.value, pose, study, study_evaluates: false, thread_symbols: view.thread_symbols.value }
     }
 
-    /// The same choice in position `pose` instead of its own. The key of the session an overlay draws from is
-    /// [`ViewSessions::choice_in`].
+    /// The same choice in position `pose` instead of its own: the key of the session an overlay of a
+    /// view drawing it draws from ([`overlays`]).
     pub fn with_pose(&self, pose: &Pose) -> Choice {
         let (pose, study) = pose_key(pose);
         Choice { pose, study, ..self.clone() }
@@ -785,40 +785,13 @@ impl<'a> ViewSessions<'a> {
     /// The key of the session saved view `view` draws from: what it draws ([`Choice::of`]), less a row
     /// that is the design's active row while the design still matches it ([`ViewSessions::matches`]),
     /// which draws the design itself, with no copy. A row that isn't the active one, or that the design
-    /// no longer has, never asks. Thread symbols count only where what the view shows can have a modelled
-    /// thread, whatever the active row has (#46919). Every map of views by what they draw is keyed by it.
+    /// no longer has, never asks. Thread symbols count only where the design has a modelled thread. Every map of views by what they draw is keyed by it.
     pub fn choice(&self, view: &ResolvedView) -> Choice {
         let choice = Choice::of(view);
         let own = |row: &u64| self.placed.doc.configs.active_row().is_some_and(|active| active.id == *row) && self.matches();
         let study_evaluates = choice.study.and_then(|at| at.drawn(&self.placed.doc.assembly.studies)).is_some_and(|(m, _)| m.has_model_keys());
-        let configuration = choice.configuration.filter(|row| !own(row));
-        let thread_symbols = choice.thread_symbols && self.threads_in(configuration, choice.study);
-        Choice { configuration, study_evaluates, thread_symbols, ..choice }
-    }
-
-    /// The key of the session saved view `view` draws position `pose` from instead of its own, as an overlay
-    /// does ([`overlays`]): its own choice in that position. Whether thread symbols count is asked again, as
-    /// the position's motion study can switch to another configuration than the view shows (#46919).
-    pub fn choice_in(&self, view: &ResolvedView, pose: &Pose) -> Choice {
-        let choice = self.choice(view).with_pose(pose);
-        let thread_symbols = view.thread_symbols.value && self.threads_in(choice.configuration, choice.study);
-        Choice { thread_symbols, ..choice }
-    }
-
-    /// Whether the design can have a modelled thread in row `configuration` of its table, or as it is, and at
-    /// step `study` of a motion study: one that changes the model can switch to another row, and its
-    /// parameters can turn a rule of the table.
-    fn threads_in(&self, configuration: Option<u64>, study: Option<StudyStep>) -> bool {
-        let doc = &self.placed.doc;
-        let study = study.and_then(|at| at.drawn(&doc.assembly.studies)).filter(|(study, _)| study.has_model_keys());
-        if configuration.is_none() && study.is_none() {
-            return doc.has_modelled_threads();
-        }
-        let switched = study
-            .and_then(|(study, step)| study.active_config_at(f64::from(step)))
-            .and_then(|name| doc.configs.row(RowKey::Name(name)))
-            .map(|row| row.id);
-        doc.can_have_modelled_threads(switched.or(configuration))
+        let thread_symbols = choice.thread_symbols && self.placed.doc.has_modelled_threads();
+        Choice { configuration: choice.configuration.filter(|row| !own(row)), study_evaluates, thread_symbols, ..choice }
     }
 
     /// Whether the design is still in its active row ([`solidcraft_doc::Document::configuration_matches`]):
@@ -903,24 +876,8 @@ impl<'a> ViewSessions<'a> {
     }
 }
 
-/// A copy of `placed` as a view drawing `choice` draws it ([`made_for`]), or why it can't be.
-///
-/// With thread symbols it is made without the grooves from the start. Where that is refused, as when the row or
-/// a motion study's step needs a joint or a sketch that stands on a groove, its parts are placed with the
-/// grooves cut and then rebuilt without them (#46919). So is a copy of a design with joints whose modelled
-/// threads are all in other rows: a joint on such a groove is in error in the design already, so nothing would
-/// be refused, and its part would stay behind with nothing said.
-pub fn copy_for(placed: &Session, choice: &Choice) -> std::result::Result<ViewCopy, Unmeasured> {
-    let on_grooves = choice.thread_symbols && !placed.doc.assembly.joints.is_empty() && !placed.doc.has_modelled_threads();
-    match made_for(placed, choice, on_grooves) {
-        Err(Unmeasured::NotConfigured | Unmeasured::NotPosed) if choice.thread_symbols && !on_grooves => made_for(placed, choice, true),
-        made => made,
-    }
-}
-
 /// A copy of `placed` as a view drawing `choice` draws it: with thread symbols, its modelled threads
-/// only listed, not cut ([`solidcraft_doc::Document::threads_as_symbols`]), `on_grooves` only once its
-/// parts are placed with them cut; its configuration row put on it as
+/// only listed, not cut ([`solidcraft_doc::Document::threads_as_symbols`]); its configuration row put on it as
 /// `config.activate` puts one ([`crate::cmd::put_row`]: the row's values and rules, the design
 /// evaluated), then its position's joints driven to their values as `joint.drive` drives them (the
 /// limits, closed loops, motion links and contact sets alike), or to a study step's as `motion.play`
@@ -930,7 +887,7 @@ pub fn copy_for(placed: &Session, choice: &Choice) -> std::result::Result<ViewCo
 /// can't be: the row is no longer in the design (found before anything is evaluated) or can't be put
 /// on it, the exploded view is no longer in the design or moves a part out of range (a hostile file),
 /// or the joints can't be driven.
-fn made_for(placed: &Session, choice: &Choice, on_grooves: bool) -> std::result::Result<ViewCopy, Unmeasured> {
+pub fn copy_for(placed: &Session, choice: &Choice) -> std::result::Result<ViewCopy, Unmeasured> {
     use crate::cmd::motion::{drive_with_contact, explode_moves, exploded_at, keyed, values_at};
     // From where the design places its parts: an occurrence move not captured yet is left out.
     let mut copy = placed.scratch();
@@ -940,8 +897,7 @@ fn made_for(placed: &Session, choice: &Choice, on_grooves: bool) -> std::result:
         copy.on_own_beads(&mut None);
     }
     // The configuration first: the position and the explode start from the geometry it builds.
-    let bare = choice.thread_symbols && !on_grooves;
-    if bare {
+    if choice.thread_symbols {
         copy.doc_mut().threads_as_symbols = true;
     }
     if let Some(row) = choice.configuration {
@@ -949,7 +905,7 @@ fn made_for(placed: &Session, choice: &Choice, on_grooves: bool) -> std::result:
         // Whatever keeps it off is said as `NotConfigured`: the message, and the command it names, are dropped.
         crate::cmd::put_row(&mut copy, RowKey::Id(row), crate::drawing_scene::CMD, crate::cmd::Failures::Refuse)
             .map_err(|_| Unmeasured::NotConfigured)?;
-    } else if bare {
+    } else if choice.thread_symbols {
         copy.refresh();
     }
     // A study sets the values it keys, and the joints' other values follow the solve; joint values
@@ -971,13 +927,6 @@ fn made_for(placed: &Session, choice: &Choice, on_grooves: bool) -> std::result:
             (want, given)
         }
     };
-    // Rebuilt here, before a position or the explode: those only move parts, and rebuild none.
-    let without_grooves = (choice.thread_symbols && on_grooves).then(|| {
-        let (mut doc, mut model) = ((*copy.doc).clone(), copy.model.clone());
-        doc.threads_as_symbols = true;
-        model.evaluate(&doc);
-        model
-    });
     let joints = &copy.doc.assembly.joints;
     let want: Vec<(u64, Vec<f64>)> = want.into_iter().filter(|(joint, _)| joints.iter().any(|j| j.id == *joint)).collect();
     if !want.is_empty() {
@@ -1000,11 +949,6 @@ fn made_for(placed: &Session, choice: &Choice, on_grooves: bool) -> std::result:
             }
         }
     }
-    // The joints aren't solved again: one on a groove would lose its part.
-    if let Some(model) = without_grooves {
-        copy.doc_mut().threads_as_symbols = true;
-        copy.model = model;
-    }
     // Read off the copy as it is handed out: a study's step may have set right what the row or the
     // symbols broke.
     let rebuilt = choice.thread_symbols || choice.configuration.is_some();
@@ -1012,17 +956,10 @@ fn made_for(placed: &Session, choice: &Choice, on_grooves: bool) -> std::result:
     Ok(ViewCopy { session: copy, failing })
 }
 
-/// Whether what saved view `view` of drawing `d` shows of its design, this one or a linked one that is read,
-/// has a modelled thread the view can draw as a symbol, whether or not it is set to: in the configuration it
-/// shows or one an overlay of it switches to, by the rule their copies are made by ([`ViewSessions::choice`]).
-pub fn has_modelled_threads(s: &Session, d: &Drawing, view: &ResolvedView) -> bool {
-    let mut symbols = view.clone();
-    symbols.thread_symbols.value = true;
-    s.drawn(d, view.source).is_ok_and(|from| {
-        let sessions = ViewSessions::new(from);
-        let mut overlays = view.overlays.value.iter();
-        sessions.choice(&symbols).thread_symbols || overlays.any(|pose| sessions.choice_in(&symbols, pose).thread_symbols)
-    })
+/// Whether the design source `source` of drawing `d` names, this one or a linked one that is read, has a
+/// modelled thread a view can draw as a symbol.
+pub fn has_modelled_threads(s: &Session, d: &Drawing, source: u64) -> bool {
+    s.drawn(d, source).is_ok_and(|from| from.doc.has_modelled_threads())
 }
 
 /// Each feature that fails in `now` with an error it doesn't have in `before`, as `name: error`.
@@ -1081,14 +1018,15 @@ pub fn state_reason(s: &Session, view: &ResolvedView, failing: &[String]) -> Opt
 
 /// Each of saved view `view`'s overlays (#13048), in its order, from `sessions`: the parts its position
 /// moves from where `own`, what the view itself shows ([`measured`]), places them ([`moved`]), or why
-/// it can't be drawn. Each is the view's own choice in another position ([`ViewSessions::choice_in`]), so
+/// it can't be drawn. Each is the view's own choice in another position ([`Choice::with_pose`]), so
 /// views drawing the same position share its copy, and an overlay of the view's own position moves
 /// nothing. Each copy keeps what `view` keeps of its own ([`ShownSet::of_view`]), the design's eyes
 /// included, so a body the view leaves out draws in no overlay either.
 pub fn overlays(sessions: &mut ViewSessions, view: &DrawnView, own: &ShownSet) -> Vec<(Choice, std::result::Result<ShownSet, Unmeasured>)> {
+    let base = sessions.choice(view);
     let mut out = Vec::with_capacity(view.overlays.value.len());
     for pose in view.overlays.value.iter() {
-        let choice = sessions.choice_in(view, pose);
+        let choice = base.with_pose(pose);
         let set = sessions.drawing(&choice).and_then(|(from, _)| shown(from)).map(|all| moved(own, all.of_view(view).into_owned()));
         out.push((choice, set));
     }
