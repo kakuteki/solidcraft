@@ -298,6 +298,10 @@ pub(super) fn keep_to_splits(
     } else {
         !rims.given_up() || !on_a_parted_dome(k, b, beside)?
     };
+    eprintln!(
+        "P46125   rims of {open:?}: held {held:?}, kept to splits {kept:?}, taken {}, answers {answers}",
+        rims.taken()
+    );
     if answers {
         return Ok(kept);
     }

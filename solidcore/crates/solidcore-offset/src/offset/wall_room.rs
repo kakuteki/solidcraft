@@ -1222,6 +1222,10 @@ fn wall_kept_at(
                 continue;
             }
             if !walls.thin_out(k, b, &objects, p, wall - on, &rims, on)? {
+                eprintln!(
+                    "P46125 wall_kept: face {f:?} of the hollow too near at {p:?}: {:?}",
+                    walls.nearer_than(k, &objects, p, wall - on)?
+                );
                 return Ok(false);
             }
         }
@@ -1248,6 +1252,10 @@ fn wall_kept_at(
             }
             for (_, q) in near {
                 if !walls.thin_out(k, b, &objects, q, wall - on, &rims, on)? {
+                    eprintln!(
+                        "P46125 wall_kept: the walls too near the hollow at {q:?}: {:?}",
+                        walls.nearer_than(k, &objects, q, wall - on)?
+                    );
                     return Ok(false);
                 }
             }

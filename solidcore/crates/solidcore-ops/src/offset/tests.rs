@@ -6636,7 +6636,9 @@ fn one_open_half_of_a_dome_keeps_its_rim_on_a_pin_that_lies_or_leans() {
             tried += 1;
             let part = (from, from + 180.0);
             let pin = read_back(&pin);
+            eprintln!("P46125 ROW half along {along:?}, open from {from}, wall {t}");
             if let Some(what) = wrong_part_of_a_laid_rim(&pin, Some(&laid), r, t, part, None) {
+                eprintln!("P46125 WRONG {what}");
                 wrong.push(format!(
                     "along {along:?}, open from {from}, wall {t}: {what}"
                 ));
@@ -6685,8 +6687,10 @@ fn open_quarters_of_a_dome_keep_their_rim_above_a_hole_across_a_pin_that_lies_or
                 let pin = dome_split(pin, upright_plane(from, 0.0));
                 let pin = read_back(&dome_split(pin, upright_plane(from + 90.0, 0.0)));
                 let (part, hole) = ((from, from + 180.0), Some((q, off)));
+                eprintln!("P46125 ROW quarters along {along:?}, open from {from}, wall {t}");
                 let what = wrong_part_of_a_laid_rim(&pin, Some(&laid), r, t, part, hole);
                 if let Some(what) = what {
+                    eprintln!("P46125 WRONG {what}");
                     wrong.push(format!(
                         "along {along:?}, open from {from}, wall {t}: {what}"
                     ));
@@ -6739,6 +6743,7 @@ fn an_open_half_of_a_dome_beside_a_cut_keeps_its_rim() {
         let b = read_back(&b);
         let o = order(&b);
         let open = dome_between(&b, &o, 4.0, from, from + 180.0);
+        eprintln!("P46125 ROW cut {off:?} towards {degrees}, open from {from}, wall {t}");
         let what = if let Err(e) = shell(&b, &o, &open, -t) {
             format!("refused: {e:?}")
         } else {
@@ -6749,6 +6754,7 @@ fn an_open_half_of_a_dome_beside_a_cut_keeps_its_rim() {
             }
             format!("{v}, not {want}, {failures} failures")
         };
+        eprintln!("P46125 WRONG {what}");
         let cut = off.map_or_else(|| String::from("hole"), |off| format!("flat at {off}"));
         wrong.push(format!(
             "{cut} towards {degrees}, open from {from}, wall {t}: {what}"

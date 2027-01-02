@@ -793,7 +793,11 @@ pub(super) fn shell_keeping_the_dome(
     now: Option<&Brep>,
 ) -> Result<Option<SimpleShell>> {
     let before = now.map_or(Before::DomeRefused, Before::FlatRim);
-    match as_it_came(k, |k| growing(k, b, options, open, before)) {
+    let grown = as_it_came(k, |k| growing(k, b, options, open, before));
+    if let Err(e) = &grown {
+        eprintln!("P46125 growing: failed {e:?}");
+    }
+    match grown {
         Err(e) if e.is_cancelled() || no_room(&e) => Err(e),
         Err(_) => Ok(None),
         ok => ok,
@@ -831,6 +835,7 @@ fn growing(
     let dome = !matches!(before, Before::Refused);
     let sharp = options.offset.extend_convex_edges && options.create_offset_solid;
     if !(wall.is_finite() && wall > 0.0 && sharp && is_manifold_solid(b)?) {
+        eprintln!("P46125 growing: declined at 1");
         return Ok(None);
     }
     let bounds = brep_bounding_box(k, b, false)?;
@@ -842,6 +847,7 @@ fn growing(
         pockets(k, b, open, size)?
     };
     if found.is_empty() || found.len() > MAX_FEATURES {
+        eprintln!("P46125 growing: declined at 2");
         return Ok(None);
     }
     let mut filled = b.clone_standing_for_self_keeping_definitions()?;
@@ -854,19 +860,23 @@ fn growing(
             RebuildBrepType::FromOtherBrep,
         )?;
         if taken.is_none() {
+            eprintln!("P46125 growing: declined at 3");
             return Ok(None);
         }
         filled.refresh_cached_topology();
         run_on(k, b, &mut filled, p, dome)?;
     }
     let Some(kept) = openings(b, &filled, open, size)? else {
+        eprintln!("P46125 growing: declined at 4");
         return Ok(None);
     };
     if !is_manifold_solid(&filled)? {
+        eprintln!("P46125 growing: declined at 5");
         return Ok(None);
     }
     for p in &found {
         if corner_stays(k, &filled, p, wall)? {
+            eprintln!("P46125 growing: declined at 6");
             return Ok(None);
         }
     }
@@ -881,6 +891,7 @@ fn growing(
     } = shell_brep_simple_reporting(k, &filled, options, &kept)?;
     k.flat_rims.take();
     if flat_rim && dome {
+        eprintln!("P46125 growing: declined at 7");
         return Ok(None);
     }
     let mut hollow = privately(k, |k| boolean_difference(k, filled, shell))?;
@@ -888,11 +899,13 @@ fn growing(
     let empty = |hollow: &Brep| hollow.faces().ids().next().is_none();
     // (only a hollow that is there can be taken by the pockets' walls)
     if empty(&hollow) {
+        eprintln!("P46125 growing: declined at 8");
         return Ok(None);
     }
     for p in &found {
         k.check_cancelled("offset::broken_pocket")?;
         let Some(ends) = reach(k, b, p, size)? else {
+            eprintln!("P46125 growing: declined at 9");
             return Ok(None);
         };
         let tool = p.tool(k, 0.0, ends)?;
@@ -902,6 +915,7 @@ fn growing(
         hollow = privately(k, |k| boolean_difference(k, hollow, tool))?;
     }
     if !same_volume(k, &again, b)? {
+        eprintln!("P46125 growing: declined at 10");
         return Ok(None);
     }
     if dome && empty(&hollow) {
@@ -915,11 +929,16 @@ fn growing(
     let mut made = boolean_difference(k, whole, hollow)?;
     made.refresh_cached_topology();
     let mut whole = is_manifold_solid(&made)? && wall_kept(k, b, &made, open, wall)?;
+    eprintln!(
+        "P46125 growing: solid {}, and the wall kept: {whole}",
+        is_manifold_solid(&made)?
+    );
     if let (true, Before::FlatRim(now)) = (whole, before) {
         let volume = |b: &Brep| brep_volume_default(k, &mut b.clone_standing_for_self()?, ACCURACY);
         let (is, was) = (volume(&made)?, volume(now)?);
         whole = is - was > 2.0 * ACCURACY * is.abs().max(was.abs());
     }
+    eprintln!("P46125 growing: whole and more than before: {whole}");
     Ok(whole.then_some(SimpleShell {
         shell: made,
         seams,

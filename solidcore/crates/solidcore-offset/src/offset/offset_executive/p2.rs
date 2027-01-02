@@ -6490,6 +6490,14 @@ pub fn shell_brep_simple_reporting(
     loop {
         kernel.split_rims.begin(way);
         let made = shell_by_its_way(kernel, original, options, faces);
+        eprintln!(
+            "P46125 way {way:?} -> {} then {:?}",
+            match &made {
+                Ok(m) => format!("built, flat rim {}", m.flat_rim),
+                Err(e) => format!("refused {e:?}").chars().take(260).collect(),
+            },
+            kernel.split_rims.next_way()
+        );
         match (made, kernel.split_rims.next_way()) {
             (Err(e), Some(next)) if next != SplitRim::PlacedLast && !e.is_cancelled() => {
                 // (every other mark is taken back where a shell by it begins)
@@ -7237,6 +7245,13 @@ fn shell_of_cleared(
     if noted || flat_rim {
         kernel.flat_rims.note();
     }
+    eprintln!(
+        "P46125   try: {}, flat rim {flat_rim}, noted before {noted}",
+        match &made {
+            Ok(_) => "offset built".to_owned(),
+            Err(e) => format!("{e:?}").chars().take(200).collect(),
+        }
+    );
     let (mut shell, sharp_inside) = made?;
     if kernel.split_rims.given_up() {
         let what = crate::error::offset::Unsoundness::NotManifoldSolid;

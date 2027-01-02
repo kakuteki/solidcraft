@@ -409,6 +409,15 @@ impl SplitAt<'_> {
             Ok(!found.is_empty())
         };
         let rim = follow_rim(k, b, faceuse, e, [self.face, wall], &mut ends)?;
+        let left: Vec<_> = in_the_way
+            .iter()
+            .filter(|g| !splits.contains(*g) && !rim.contains(*g))
+            .collect();
+        eprintln!(
+            "P46125     rim of {:?} at {e:?}: {} pieces, splits {splits:?}, still in the way {left:?}",
+            self.face,
+            rim.len()
+        );
         // (a rim with no end goes all the way round, and one that ends otherwise has no pieces)
         Ok(!rim.is_empty()
             && !splits.is_empty()
@@ -541,6 +550,7 @@ impl SplitAt<'_> {
                 }
             }
         }
+        eprintln!("P46125     split from {v:?}: edges {split:?}, past the offset {past}");
         Ok(past.then_some(split))
     }
 }
