@@ -712,7 +712,7 @@ impl SurfaceSheet {
     }
 
     /// Whether panel `i` is the one with the key `panel`, or a piece that a fold parted from it, which keeps its chart.
-    fn is_part_of(&self, i: usize, panel: &str) -> bool {
+    pub(crate) fn is_part_of(&self, i: usize, panel: &str) -> bool {
         self.sheet.panels.get(root(&self.sheet, &self.recipes, i)).is_some_and(|p| p.name == panel)
     }
 
@@ -727,12 +727,17 @@ impl SurfaceSheet {
         self.side_named(name).is_some_and(|(panel, _, lines)| self.is_part_of(edge.panel, panel) && !self.runs_along(edge, &lines))
     }
 
-    /// The free edge along the sketch line that draws the side the edge name `name` says, read from the sheet itself.
+    /// Whether the sheet has the sketch line that draws the side the edge name `name` says: not once it is a part of another.
+    pub(crate) fn draws(&self, name: &str) -> bool {
+        self.side_named(name).is_some()
+    }
+
+    /// The free edges along the sketch line that draws the side the edge name `name` says, read from the sheet itself.
     /// Lines that follow each other in line are one edge of the body, and no face has the name of one of them, once a
-    /// feature that bends the sheet has built it again. None where the line has no free edge, or a cut left it several.
-    pub(crate) fn free_edge_named(&self, name: &str) -> Option<FreeEdge> {
-        let (panel, far_face, lines) = self.side_named(name)?;
-        let mut found = None;
+    /// feature that bends the sheet has built it again. Several where a cut or another flange leaves the line several.
+    pub(crate) fn free_edges_named(&self, name: &str) -> Vec<FreeEdge> {
+        let Some((panel, far_face, lines)) = self.side_named(name) else { return Vec::new() };
+        let mut found = Vec::new();
         for (i, part) in self.sheet.panels.iter().enumerate().filter(|(i, _)| self.is_part_of(*i, panel)) {
             for seg in std::iter::once(&part.region.outer).chain(&part.region.holes).flat_map(|l| &l.segs) {
                 let Seg2::Line { a, b } = *seg else { continue };
@@ -741,11 +746,8 @@ impl SurfaceSheet {
                     continue;
                 }
                 let there = self.free_edge_middle(&edge).and_then(|middle| self.free_edge_at(middle));
-                if !matches!(there, Ok(Some(free)) if free.is_same_edge(&edge)) {
-                    continue;
-                }
-                if found.replace(edge).is_some() {
-                    return None;
+                if matches!(there, Ok(Some(free)) if free.is_same_edge(&edge)) {
+                    found.push(edge);
                 }
             }
         }

@@ -20,13 +20,8 @@ pub(crate) fn side_line(name: &str) -> Option<(&str, &str)> {
     })
 }
 
-/// The sketch line that draws the side the edge `name` is on.
-pub(crate) fn line_of(name: &str) -> Option<&str> {
-    side_line(name).map(|(_, line)| line)
-}
-
 /// The edge name `name` with its side drawn by `line`.
-pub(crate) fn on_line(name: &str, line: &str) -> Option<String> {
+fn on_line(name: &str, line: &str) -> Option<String> {
     let (side, own) = side_line(name)?;
     let whole = format!("{side}{own}");
     Some(name.split('|').map(|face| if face == whole { format!("{side}{line}") } else { face.to_string() }).collect::<Vec<_>>().join("|"))
@@ -57,10 +52,15 @@ pub(crate) fn picks(kind: &FeatureKind) -> Vec<Vec3> {
     }
 }
 
-/// Add an edge picked at `at` to edge flange or hem `kind`, with the values of its edge `like`.
+/// Add an edge picked at `at` to edge flange or hem `kind`, with the values of its edge `like` and its set-backs measured
+/// as that one's are (#46502).
 pub(crate) fn add_edge(kind: &mut FeatureKind, like: usize, at: Vec3) {
     match kind {
-        FeatureKind::SheetFlange { edges, .. } => {
+        FeatureKind::SheetFlange { edges, setback_from, .. } => {
+            if let Some(from) = setback_from.get(like).copied() {
+                setback_from.resize(edges.len(), Default::default());
+                setback_from.push(from);
+            }
             let own = edges.get(like).map(|e| (e.angle.clone(), e.height.clone())).unwrap_or_default();
             edges.push(FlangeEdge { point: Position(at), angle: own.0, height: own.1, segments: Vec::new() });
         }
@@ -83,7 +83,7 @@ pub(crate) fn move_pick(kind: &mut FeatureKind, k: usize, at: Vec3) {
 
 /// Each side of edge flange or hem `f` that runs on along further lines: the place of its edge, and the names of the
 /// edges of all its pieces with their lines, the edge picked first.
-fn whole_sides(f: &Feature) -> Vec<(usize, Vec<(String, String)>)> {
+pub(crate) fn whole_sides(f: &Feature) -> Vec<(usize, Vec<(String, String)>)> {
     let Some(runs_on) = runs_on(&f.kind) else { return Vec::new() };
     let side = |(k, more): (usize, &Vec<String>)| {
         let name = f.edge_names.get(k).filter(|_| !more.is_empty())?;
@@ -180,9 +180,9 @@ impl Document {
     }
 }
 
-/// Edge flange or hem `f` of `doc` with an edge picked on each piece of its sides, at the middle of the piece in `st`,
-/// the model before it: what its window shows as picked. Pieces that are one edge of the body there have one pick.
-/// `None` where no side of it was cut.
+/// Edge flange or hem `f` of `doc` with an edge picked on each piece of its sides that it is on in `st`, the model before
+/// it, where it was picked or else at the middle: what its window shows as picked. Pieces that are one edge of the body
+/// there have one pick. `None` where no side of it was cut.
 pub fn picked_on_each_piece(doc: &Document, st: &ModelState, f: &Feature) -> Option<FeatureKind> {
     let sides = whole_sides(f);
     if sides.is_empty() {
@@ -193,24 +193,13 @@ pub fn picked_on_each_piece(doc: &Document, st: &ModelState, f: &Feature) -> Opt
     for (k, pieces) in sides {
         let Some(near) = near.get(k).copied() else { continue };
         let mut shown = std::collections::BTreeSet::new();
-        for (n, (name, _)) in pieces.iter().enumerate() {
-            let Some((at, edge)) = crate::eval::edge_on_body(doc, st, f, name, near) else { continue };
+        for (_, at, edge) in crate::eval::side_on_body(doc, st, f, &pieces, near) {
+            // The first is the edge picked; the others have its angle and height, which they are bent at.
+            let first = shown.is_empty();
             if !shown.insert(edge) {
                 continue;
             }
-            // The first is the edge picked; the others have its angle and height, which they are bent at.
-            if n > 0 {
-                add_edge(&mut kind, k, at);
-                continue;
-            }
-            let picked = match &mut kind {
-                FeatureKind::SheetFlange { edges, .. } => edges.get_mut(k).map(|e| &mut e.point),
-                FeatureKind::SheetHem { edges, .. } => edges.get_mut(k),
-                _ => None,
-            };
-            if let Some(point) = picked {
-                *point = Position(at);
-            }
+            if first { move_pick(&mut kind, k, at) } else { add_edge(&mut kind, k, at) }
         }
     }
     if let Some(runs_on) = runs_on_mut(&mut kind) {
@@ -219,39 +208,49 @@ pub fn picked_on_each_piece(doc: &Document, st: &ModelState, f: &Feature) -> Opt
     Some(kind)
 }
 
-/// An edit of edge flange or hem `old` of `doc` into `kind`, its edges named `names`: edges on several pieces of one side
-/// of `old` are that one side again, and a piece without an edge is no part of it any more. Pieces that are one edge of
-/// the body in `st`, the model before the feature, are all picked with it; without `st` each goes by its own name. An
-/// edge with a height, an angle or segments of its own that are not the side's stays an edge of its own.
-pub fn gather_side_pieces(doc: &Document, st: Option<&ModelState>, old: &Feature, kind: &mut FeatureKind, names: &mut Vec<String>) {
-    let sides = whole_sides(old);
-    let count = picks(kind).len();
-    if runs_on(kind).is_none() || (sides.is_empty() && runs_on(kind).is_some_and(Vec::is_empty)) {
+/// A new edge flange or hem `kind`, its edges named `names`, or an edit of `old` of `doc` into it: edges on several pieces
+/// of one side of `old` are that one side again, and a piece without an edge is no part of it any more. Pieces that are one
+/// edge of the body in `st`, the model before the feature, are all picked with it, and one without an edge of its own there,
+/// where another flange stands on it say, stays; without `st` each goes by its own name. An edge with a height, an angle
+/// or segments of its own that are not the side's stays an edge of its own.
+pub fn gather_side_pieces(doc: &Document, st: Option<&ModelState>, old: Option<&Feature>, kind: &mut FeatureKind, names: &mut Vec<String>) {
+    let Some(listed) = runs_on(kind) else { return };
+    let sides = old.map(whole_sides).unwrap_or_default();
+    let others: Vec<_> = doc.features.iter().filter(|f| old.is_none_or(|old| old.id != f.id)).flat_map(whole_sides).collect();
+    if sides.is_empty() && others.is_empty() && listed.is_empty() {
         return;
     }
-    let near = picks(&old.kind);
+    let count = picks(kind).len();
+    let near = old.map(|old| picks(&old.kind)).unwrap_or_default();
     let mut now: Vec<Vec<String>> = vec![Vec::new(); count];
     let mut gone = std::collections::BTreeSet::new();
     for (k, pieces) in sides {
         let near = near.get(k).copied().unwrap_or(Vec3::ZERO);
+        let shown = old.zip(st).map(|(old, st)| crate::eval::side_on_body(doc, st, old, &pieces, near)).unwrap_or_default();
         // What the body calls the edge that each piece is on.
-        let on_body = |name: &String| {
-            let edge = st.and_then(|st| crate::eval::edge_on_body(doc, st, old, name, near));
-            edge.map_or_else(|| name.clone(), |(_, edge)| edge)
-        };
-        let edges: Vec<String> = pieces.iter().map(|(name, _)| on_body(name)).collect();
-        // Each edge sent for pieces of the side, with those pieces: the one that the side is named after comes first.
-        let mut sent: Vec<(usize, Vec<&(String, String)>)> = Vec::new();
-        for (piece, edge) in pieces.iter().zip(&edges) {
+        let on_body = |n: usize| shown.iter().find(|(piece, ..)| *piece == n).map(|(.., edge)| edge);
+        let edges: Vec<&String> = pieces.iter().enumerate().map(|(n, (name, _))| on_body(n).unwrap_or(name)).collect();
+        // Each edge sent for pieces of the side, with the places of those pieces: the one that the side is named after
+        // comes first.
+        let mut sent: Vec<(usize, Vec<usize>)> = Vec::new();
+        for (n, edge) in edges.iter().enumerate() {
             // A saved point is sent with the name of its piece.
-            let means = |name: &String| name == edge || pieces.iter().zip(&edges).any(|((own, _), on)| own == name && on == edge);
+            let means = |name: &String| name == *edge || pieces.iter().zip(&edges).any(|((own, _), on)| own == name && on == edge);
             let Some(at) = names.iter().take(count).position(means) else { continue };
             match sent.iter_mut().find(|(other, _)| *other == at) {
-                Some((_, there)) => there.push(piece),
-                None => sent.push((at, vec![piece])),
+                Some((_, there)) => there.push(n),
+                None => sent.push((at, vec![n])),
             }
         }
-        let Some(first) = sent.first().map(|(at, _)| *at) else { continue };
+        let (missing, hidden): (Vec<usize>, Vec<usize>) =
+            (0..pieces.len()).filter(|n| sent.iter().all(|(_, there)| !there.contains(n))).partition(|n| on_body(*n).is_some());
+        let Some((first, there)) = sent.first_mut() else { continue };
+        let first = *first;
+        if !shown.is_empty() {
+            there.extend(hidden);
+            there.sort_unstable();
+        }
+        let mut whole = missing.is_empty();
         for (at, there) in sent {
             let same = match &*kind {
                 FeatureKind::SheetFlange { edges, .. } if at != first => edges.get(at).zip(edges.get(first)).is_some_and(|(e, side)| {
@@ -259,35 +258,47 @@ pub fn gather_side_pieces(doc: &Document, st: Option<&ModelState>, old: &Feature
                 }),
                 _ => true,
             };
-            let mut lines = there.iter().map(|(_, line)| line.clone());
+            whole &= same;
+            let mut there = there.iter().filter_map(|n| pieces.get(*n));
             if at == first || !same {
-                if let Some((name, (own, _))) = names.get_mut(at).zip(there.first()) {
-                    *name = own.clone();
+                if let Some((name, (own, _))) = names.get_mut(at).zip(there.next()) {
+                    name.clone_from(own);
                 }
-                lines.next();
             } else if !gone.insert(at) {
                 continue;
             }
             if let Some(more) = now.get_mut(if same { first } else { at }) {
-                more.extend(lines);
+                more.extend(there.map(|(_, line)| line.clone()));
             }
+        }
+        // Sent as its window shows it, the side is picked where it was.
+        let as_shown = |at: &Vec3| shown.first().is_some_and(|(_, shown, _)| shown.dist(*at) < 1e-9);
+        if whole && picks(kind).get(first).is_some_and(as_shown) {
+            move_pick(kind, first, near);
         }
     }
     for at in gone.into_iter().rev() {
         now.remove(at);
         names.remove(at);
         match kind {
-            FeatureKind::SheetFlange { edges, open_picks, .. } => {
+            FeatureKind::SheetFlange { edges, .. } => {
                 edges.remove(at);
-                if at < open_picks.len() {
-                    open_picks.remove(at);
-                }
             }
             FeatureKind::SheetHem { edges, .. } => {
                 edges.remove(at);
             }
             _ => {}
         }
+    }
+    // An edge on a side that an earlier flange or hem made one of several pieces runs on along them too: without that
+    // feature, or with its edge changed, they are pieces again.
+    for (more, name) in now.iter_mut().zip(names.iter()).filter(|(more, _)| more.is_empty()) {
+        let joined = |pieces: &Vec<(String, String)>| {
+            let sheet = st?.surface_sheets.iter().find(|sheet| sheet.draws(name))?;
+            let gone = || pieces.iter().filter(|(own, _)| !sheet.draws(own)).map(|(_, line)| line.clone()).collect::<Vec<_>>();
+            pieces.iter().any(|(own, _)| side_line(own) == side_line(name)).then(gone)
+        };
+        *more = others.iter().filter_map(|(_, pieces)| joined(pieces)).find(|gone| !gone.is_empty()).unwrap_or_default();
     }
     if now.iter().all(Vec::is_empty) {
         now.clear();

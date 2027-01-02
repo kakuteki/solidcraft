@@ -42689,7 +42689,7 @@ mod more;
 pub use cable_body::{cable_centreline_now, cable_part_frame_salt, installation_now, part_frame, solved_shape, swept_cable_body};
 pub use model_cache::{PendingChecks, SavedModel};
 pub use more::{align_motion, edge_flange_cut_salt, emboss_apart, new_setback_from, refold_cut_salt};
-pub(crate) use more::{edge_on_body, edge_sheet};
+pub(crate) use more::{edge_sheet, side_on_body};
 #[path = "eval_along.rs"]
 mod along;
 #[path = "eval_ancestry.rs"]

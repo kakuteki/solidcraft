@@ -4114,8 +4114,9 @@ pub enum FeatureKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         open_picks: Vec<bool>,
         /// For each of `edges`, by place, the further lines of the sheet's sketch that its side runs on along since a
-        /// Break or Trim cut the line it was drawn by (#43215). The side is bent as one while they lie in one line; a
-        /// piece that no longer does is bent as an edge of its own. Empty for sides that were not cut.
+        /// Break or Trim cut the line it was drawn by (#43215), or since it was put beside a flange or hem that runs on
+        /// so. The side is bent as one while they lie in one line; a piece that no longer does is bent as an edge of its
+        /// own. Empty for sides that were not cut.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         runs_on: Vec<Vec<String>>,
         /// For each of `edges`, by place, where its start's and its end's set-back are measured

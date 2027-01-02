@@ -3730,7 +3730,7 @@ fn edit_feature(s: &mut Session, p: &Value) -> Result<Value> {
             s.flush_deferred_edits_checked()?;
             Some(s.model.state_before(id))
         };
-        solidcraft_doc::gather_side_pieces(&s.doc, before.as_deref(), &f, &mut nf.kind, &mut nf.edge_names);
+        solidcraft_doc::gather_side_pieces(&s.doc, before.as_deref(), Some(&f), &mut nf.kind, &mut nf.edge_names);
     }
     // Edges the edit sends that the flange did not have, or has on another sheet now, are new picks
     // (#34762).
