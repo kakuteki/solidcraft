@@ -1483,14 +1483,30 @@ thread_local! {
 /// doesn't, a refusal as too large keeps its words but for the size, which may be the one under the hole,
 /// and any other says that the blend doesn't build at this size. Not asked in a search for a size, which
 /// reads a refusal only for where to look next. `reach`: the blend's radius or larger distance.
-pub(crate) fn or_hole_named<T>(body: &Body, edges: &[Vec3], (what, reach): (&str, f64), blend: impl Fn(&Body) -> Result<T>) -> Result<T> {
+///
+/// Before that, where an end of its edge is wider than the body's tolerance, the blend that is refused,
+/// or that leaves the body no face more, is made with the straight edges beside it laid on their faces
+/// again ([`blended_on_laid`], #46356).
+pub(crate) fn or_hole_named<T: Blended>(body: &Body, edges: &[Vec3], (what, reach): (&str, f64), blend: impl Fn(&Body) -> Result<T>) -> Result<T> {
     let stopped = || STOPPED_PAST_TURNS.with(std::cell::Cell::get);
+    let searching = || solidcore_ops::estimated_sizes() || solidcore_ops::session::tries_sizes() || cancelled();
+    // Deliberate: a pick that takes no edge is the blend's to refuse.
+    let laid = || crate::blend_smlib::picked_edges(body, edges).ok().and_then(|(picked, _)| crate::laid_trims::laid_beside(body, &picked));
     let counted = stopped();
     let e = match blend(body) {
         Err(e @ (KernelError::TooLarge(_) | KernelError::Failed(_) | KernelError::Wrapper { .. })) => e,
+        Ok(made) if made.body().face_count() <= body.face_count() && !searching() => {
+            let again = laid().and_then(|laid| blended_on_laid(&laid, &blend));
+            return Ok(again.filter(|again| again.body().face_count() > made.body().face_count()).unwrap_or(made));
+        }
         out => return out,
     };
-    if stopped() == counted || solidcore_ops::estimated_sizes() || solidcore_ops::session::tries_sizes() || cancelled() {
+    let in_the_way = stopped() != counted;
+    if searching() {
+        return Err(e);
+    }
+    let laid = laid();
+    if laid.is_none() && !in_the_way {
         return Err(e);
     }
     // the proofs may build the blend, or the one without the holes, where the fast run does not
@@ -1501,6 +1517,15 @@ pub(crate) fn or_hole_named<T>(body: &Body, edges: &[Vec3], (what, reach): (&str
         }
     }
     let code = crate::failure::code_for(&e);
+    if let Some(made) = laid.and_then(|laid| blended_on_laid(&laid, &blend)) {
+        return Ok(made);
+    }
+    if cancelled() {
+        return Err(crate::watch::cancelled_error("blend"));
+    }
+    if !in_the_way {
+        return Err(crate::failure::remember(e, code));
+    }
     // Deliberate: where the holes can't be read, the refusal is the one it was.
     let holes = holes_near(body, edges, reach).unwrap_or_default();
     let Some([x, y, z]) = holes.first().map(|hole| hole.at) else {
@@ -1525,6 +1550,33 @@ pub(crate) fn or_hole_named<T>(body: &Body, edges: &[Vec3], (what, reach): (&str
         },
     };
     Err(crate::failure::remember(KernelError::Failed(why), code))
+}
+
+/// What a blend makes: the body, alone or with the picks whose edges are gone.
+pub(crate) trait Blended {
+    fn body(&self) -> &Body;
+}
+
+impl Blended for Body {
+    fn body(&self) -> &Body {
+        self
+    }
+}
+
+impl Blended for (Body, Vec<Vec3>) {
+    fn body(&self) -> &Body {
+        &self.0
+    }
+}
+
+/// What `blend` makes of `laid`, a body with the straight edges beside the blend laid on their faces
+/// again ([`crate::laid_trims::laid_beside`]), its history and all: `laid` has the faces and edges of
+/// the body the blend is asked on, one for one. `None` where it is refused there too, or where the
+/// record's check, Check Body's, refuses what it made.
+fn blended_on_laid<T: Blended>(laid: &Body, blend: impl Fn(&Body) -> Result<T>) -> Option<T> {
+    // Deliberate: refused here too, the blend's answer is the one it gave on the body as it is.
+    let made = crate::validation::validating(crate::Validation::EachStep, || blend(laid)).0.ok()?;
+    solidcore_ops::record_check::agreement(made.body().record()).is_ok().then_some(made)
 }
 
 /// The holes that come out near `edges` ([`solidcore_ops::open_holes_ordered`]).

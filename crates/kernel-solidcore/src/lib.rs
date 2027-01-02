@@ -173,6 +173,7 @@ mod issue_851_tests;
 mod issue_871_tests;
 #[cfg(test)]
 mod join_between_caps_tests;
+mod laid_trims;
 pub use solidcore_ops::joint_offset;
 pub use solidcore_ops::with_searched_sizes;
 pub use solidcore_ops::with_voids_kept;

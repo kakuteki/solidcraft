@@ -1,0 +1,1 @@
+blend: a round or a chamfer smaller than the width an edge beside it got from an imported edge lying off its face is built, where it came to nothing (#46356)

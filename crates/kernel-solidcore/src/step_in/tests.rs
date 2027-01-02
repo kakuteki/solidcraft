@@ -17814,6 +17814,7 @@ fn a_cut_or_split_across_bowed_edges_leaves_edges_that_cover_their_trims() {
                 let found: f64 = bodies.iter().map(|b| measure(b).unwrap().volume).sum();
                 assert!((found - volume).abs() < 47.0, "{what}: {found} against {volume}");
                 if what.starts_with("step") {
+                    blends_at_the_foot_of_a_step(&what, &bodies[0]);
                     // The check is as strict as before: a record's tolerance is twice the kernel's, so
                     // at 0.4 of it an edge as wide as its gap claims 0.8 of it, and is refused.
                     let mut short = bodies[0].record().clone();
@@ -17823,6 +17824,32 @@ fn a_cut_or_split_across_bowed_edges_leaves_edges_that_cover_their_trims() {
                 }
             }
         });
+    }
+}
+
+/// A round or a chamfer at the foot of that step, smaller than the floor's edges that start there are
+/// wide (0.0145 mm, twice the gap 20 mm and 6 mm further on): their width was taken for the foot's, and
+/// it was refused ("SMLib's result is not a closed solid") or came to nothing. By hand a round of r
+/// along 20 mm adds (1 - pi / 4) x 20 r² mm³, and a chamfer of d half of 20 d².
+fn blends_at_the_foot_of_a_step(what: &str, step: &Body) {
+    let foot = [Vec3::new(14.0, 10.0, 5.0)];
+    let before = measure(step).unwrap().volume;
+    let round = (1.0 - std::f64::consts::FRAC_PI_4) * 20.0;
+    let fillet = |r: f64| crate::fillet_removing(step, &foot, r, crate::FilletTurn::Mitre).map(|(b, _)| b);
+    for (size, by_hand, made) in [
+        (0.004, round * 0.004 * 0.004, fillet(0.004)),
+        (0.01, round * 0.01 * 0.01, fillet(0.01)),
+        (0.004, 10.0 * 0.004 * 0.004, crate::chamfer_carrying_face(step, &foot, 0.004)),
+    ] {
+        let what = format!("{what}, then {size} at its foot");
+        let made = made.unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!(made.face_count(), step.face_count() + 1, "{what}");
+        let added = measure(&made).unwrap().volume - before;
+        assert!((added - by_hand).abs() < 0.02 * by_hand, "{what}: {added} against {by_hand}");
+        assert_valid_record(&what, &made);
+        solidcore_ops::record_check::agreement(made.record()).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let history = made.history().expect("a history over the step");
+        assert_eq!((history.operands, history.faces.len()), (1, made.face_count()), "{what}");
     }
 }
 
