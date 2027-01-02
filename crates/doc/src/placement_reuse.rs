@@ -1106,6 +1106,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
             k_factor: _,
             bend_allowance: _,
             open_picks: _,
+            runs_on: _,
             setback_from: _,
             profile,
         } => {
@@ -1117,7 +1118,7 @@ pub(super) fn placement_local_feature_in(doc: &Document, f: &Feature, before: &M
                     None => modified_or_created_bodies_owned_by(doc, components, before, after, f.component, true),
                 }
         }
-        FeatureKind::SheetHem { edges: _, length: _, gap: _, flip: _, body } => {
+        FeatureKind::SheetHem { edges: _, length: _, gap: _, flip: _, body, runs_on: _ } => {
             no_face_attachments(f)
                 && match body {
                     Some(name) => body_owned_by(doc, components, before, &name.0, f.component),
