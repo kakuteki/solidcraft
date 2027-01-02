@@ -830,9 +830,10 @@ face's surface and intersects neighbouring offsets instead of filling convex edg
   `solidcore-ops/src/offset/tests.rs`). The open face must hold the strip up to the crossing
   (`holds`): its other edges stay farther from the tangent edge than the crossing does, an
   edge that starts on the tangent edge counting as a side of the strip by its other end.
-  A dome cut off below the crossing is bridged, and one split below it is made one face first
-  (§7, an open face split into pieces of one surface). The case is decided before any
-  edge is built.
+  A dome split below the crossing is made one face first (§7, an open face split into pieces of
+  one surface), and one cut off below it by a hole or a cut is bridged, and then made again
+  without that cut (`broken_pocket.rs`, §7, a cut beside an open dome). The case is decided before
+  any edge is built.
 - **The cancellation** (`offset_executive/cancel.rs`, `coincident_opposites`) comes just before
   the merge: where two insets lie on one plane and face opposite ways, they enclose no cavity,
   and their common part is taken off both. The copy of an open face takes no part. It keeps its
@@ -1588,10 +1589,18 @@ tangent edge. Proved in rounded interval arithmetic: some of C lies inside the i
 ends; followed from there past each end, over the pieces a seam splits the edge into and on round its
 circle, C leaves that end's inset first; the open face's seam does not run across C there, and its
 pole lies inside; and every other wall beside the open face is clear of both insets. An open face's
-tangent edges are all mated or all bridged. A dome cut off below C, one only nicked at its foot, and
-one whose flat's inset has passed the pole keep the bridge
-(`a_capsule_with_a_flat_side_keeps_the_dome_up_to_the_inner_wall`,
-`a_cut_capsule_that_does_not_hold_the_inner_walls_meeting_is_still_bridged`,
+tangent edges are all mated or all bridged
+(`a_capsule_with_a_flat_side_keeps_the_dome_up_to_the_inner_wall`, `solidcore-ops/src/offset/tests.rs`).
+Where a cut keeps the proof from holding (a dome cut off below C, one only nicked at its foot, one
+whose flat's inset has passed the pole, a hole down through the dome beside C), the bridge is noted
+(`FlatRims`) and the shell made again without the cut (`broken_pocket.rs`,
+`shell_keeping_the_dome`): the cut is filled, the filled body shelled, and the cut, grown by the
+wall, taken out of that hollow. It stands where the body less the cut is the body again, by
+volume, the wall is kept everywhere, and more is left than with the bridge. Where the grown cut
+takes all of the hollow, the shell is refused and says that (`ShellCutsTakeHollow`). Anything that
+can't be made so stays bridged
+(`a_cut_capsule_that_does_not_hold_the_inner_walls_meeting_keeps_its_rim`,
+`a_dome_beside_a_hole_keeps_its_rim`, `a_hole_whose_wall_takes_the_whole_hollow_is_told_so`,
 `solidcore-ops/src/offset/tests.rs`).
 
 **An opening the body passes through** (`offset_executive/past_opening.rs`). The open faces
@@ -1766,7 +1775,12 @@ less. The top of a half ball is r from its rim and the crossing sqrt(2 r t), so 
 top reads as nearer, though it lies above. The side may start at any piece of the rim, as a seam of
 the wall parts it too (`one_open_half_of_a_split_dome_keeps_its_rim`). Open pieces that were not
 joined, as the two on either side of the ball's own seam, are such sides to each other, and each is
-mated over its own part of the rim.
+mated over its own part of the rim. They keep their rims together or not at all
+(`open_splits::kept_to_splits`): where a flat or a hole in one of them is in the way of its crossing,
+the rim is cut off beside the others too, as a rim kept beside one and cut off beside the next do not
+close. A flat or a round hole beside the open piece is then filled and the shell made again
+(`FlatRims`, above), and the filled body's open half keeps its rim up to the splits
+(`an_open_half_of_a_dome_beside_a_cut_keeps_its_rim`).
 
 Splits are taken so only where the rim ends at one at both its ends, and only where they run square
 to it (`SplitAt::ends`, `reach/opening.rs`). One beside the dome's axis runs past the end of the
@@ -1775,16 +1789,23 @@ wall below is split there too and the next piece of each is open: nothing past i
 (`a_split_that_ends_no_rim_is_shelled_as_before`).
 
 The shell with such a rim is asked for by the caller that checks it (`session::settling_split_rims`),
-and made in up to three ways (`kernel::SplitRim`), the next where one is refused, by the kernel, by
+and made in up to four ways (`kernel::SplitRim`), the next where one is refused, by the kernel, by
 that check, or for want of the rim once the seams are turned:
 
-1. on the dome as it lies;
-2. with the dome's pieces placed about the wall's axis on the shell's own copy
+1. without, where a try at the shell holds every rim as before any was kept: the seams of the side and
+   of the dome, and which pieces are joined, differ from try to try, and with them what is in a rim's
+   way. A try that would cut a rim off for a split is refused before anything is built. What the others
+   make was made so before, and keeps its faces and their names, which a saved design's later steps
+   refer to (`a_fillet_in_a_shell_below_half_a_dome_saved_by_0_80_0_keeps_its_edge`);
+2. on the dome as it lies;
+3. with the dome's pieces placed about the wall's axis on the shell's own copy
    (`open_splits::place`), where they are not about it yet. A ball's poles are along Z, on the rim of
    a pin that lies, and at some angles of the split the steps beside the open piece then fail the body
    check (`one_open_half_of_a_dome_keeps_its_rim_on_a_pin_that_lies_or_leans`). The seam goes to a
-   split: one inside an open piece parts it in two, and only one of them would be open;
-3. without the rim, as before any was kept. That is the answer then, a refusal too, so what was built
+   split: one inside an open piece parts it in two, and only one of them would be open. Behind a thin
+   wall the rim is held by the distance, and the first way is the shell as before; where that is
+   refused, this way follows at once, and the first refusal stands where it does not help;
+4. without the rim, as before any was kept. That is the answer then, a refusal too, so what was built
    before still is, with the same faces.
 
 `shell_brep_simple` (`offset_executive/p2.rs`), the entry every caller's shell goes through, first

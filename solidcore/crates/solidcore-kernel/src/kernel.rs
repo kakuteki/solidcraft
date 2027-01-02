@@ -2023,17 +2023,24 @@ pub enum SplitRim {
     /// The split is an edge in the rim's way, as before any such rim was kept.
     #[default]
     InTheWay,
+    /// As [`Self::Placed`], after a shell that met no split in a rim's way: that one was made as
+    /// before any such rim was kept, and what came of it stands where this does not.
+    PlacedLast,
     /// The rim is kept up to its splits, and the dome's pieces are placed about the axis of the
     /// wall below first: on a pin that does not stand along Z the ball's poles are elsewhere.
     Placed,
     /// The rim is kept up to its splits, on the dome as it lies.
     AsItLies,
+    /// The split is in the rim's way, and a try at the shell that would cut the rim off for it is
+    /// refused. What another try makes, with its seams elsewhere, was made so before any such rim
+    /// was kept, and has the same faces and names.
+    Unneeded,
 }
 
 /// How this kernel's shells take such rims ([`SplitRim`]), and how to make the last one where it
-/// does not stand. Only a caller that makes the shell again so asks for anything but the first way
-/// (`solidcore_ops::session::settling_split_rims`): what was made before such rims were kept is then
-/// made as it was.
+/// does not stand. Only a caller that makes the shell again so asks for anything but
+/// [`SplitRim::InTheWay`] (`solidcore_ops::session::settling_split_rims`): what was made before such
+/// rims were kept is then made as it was.
 #[derive(Debug, Default)]
 pub struct SplitRims {
     way: Cell<SplitRim>,
@@ -2050,10 +2057,22 @@ impl SplitRims {
         self.way.get()
     }
 
+    /// Whether they are looked for, kept or not.
+    #[must_use]
+    pub fn sought(&self) -> bool {
+        self.way.get() != SplitRim::InTheWay
+    }
+
     /// Whether they are kept up to their splits.
     #[must_use]
     pub fn taken(&self) -> bool {
-        self.way.get() != SplitRim::InTheWay
+        self.sought() && self.way.get() != SplitRim::Unneeded
+    }
+
+    /// Whether the dome's pieces are placed about the axis of the wall below.
+    #[must_use]
+    pub fn placed(&self) -> bool {
+        matches!(self.way.get(), SplitRim::Placed | SplitRim::PlacedLast)
     }
 
     /// Takes them by `way` from here on, in a shell begun now.
@@ -2069,15 +2088,21 @@ impl SplitRims {
         self.met.set(true);
     }
 
-    /// Notes that one was kept, in the try at hand.
+    /// Whether it has one.
+    #[must_use]
+    pub fn met(&self) -> bool {
+        self.met.get()
+    }
+
+    /// Notes that one is kept, in the try at hand.
     pub fn keep(&self) {
         self.met.set(true);
         self.kept.set(true);
     }
 
-    /// Notes that the body has one on a dome that is not placed about its wall's axis.
+    /// Notes that the body has a rim beside splits, one of these or one that no split is in the way
+    /// of, on a dome that is not placed about its wall's axis.
     pub fn lean(&self) {
-        self.met.set(true);
         self.leans.set(true);
     }
 
@@ -2086,23 +2111,24 @@ impl SplitRims {
         self.kept.set(false);
     }
 
-    /// Whether the try at hand kept none, where the body has one.
+    /// Whether the try at hand keeps none, where the shell is made to keep one. What it makes is no
+    /// answer: without the rim the shell is made by the ways that keep none.
     #[must_use]
     pub fn given_up(&self) -> bool {
-        self.met.get() && !self.kept.get()
+        self.taken() && !self.kept.get()
     }
 
-    /// The way to make the shell begun last by, where it does not stand; `None` where it met no such
-    /// rim, and no other way makes another shell. It is always a later one than the shell's own.
+    /// The way to make the shell begun last by, where it does not stand; `None` where no other way
+    /// makes another shell. It is always a later one than the shell's own.
     #[must_use]
     pub fn next_way(&self) -> Option<SplitRim> {
-        let placing = self.leans.get() && self.way.get() == SplitRim::AsItLies;
-        let next = if placing {
-            SplitRim::Placed
-        } else {
-            SplitRim::InTheWay
-        };
-        (self.met.get() && self.taken()).then_some(next)
+        match self.way.get() {
+            SplitRim::Unneeded if self.met.get() => Some(SplitRim::AsItLies),
+            SplitRim::Unneeded => self.leans.get().then_some(SplitRim::PlacedLast),
+            SplitRim::AsItLies if self.leans.get() => Some(SplitRim::Placed),
+            SplitRim::AsItLies | SplitRim::Placed => Some(SplitRim::InTheWay),
+            SplitRim::PlacedLast | SplitRim::InTheWay => None,
+        }
     }
 
     /// Ends a shell that `next` is the next way of; the shells after it are taken by `way`.
@@ -2239,6 +2265,27 @@ impl ZoneCrossings {
     /// Cuts them from here on, or not. Whether one was left uncut since this was last called.
     pub fn set_cut(&self, cut: bool) -> bool {
         self.cut.set(cut);
+        self.met.replace(false)
+    }
+}
+
+/// Not upstream (tangency-labs/solidcraft#46115): whether a shell ended a wall square where it runs
+/// smoothly into an open face, though the wall's inset is proved to cross that face further in: an
+/// edge of the face may run into the crossing. Only a shell asks for it: it then makes the hollow
+/// without the hole or cut in the way, and takes that out of it after.
+#[derive(Debug, Default)]
+pub struct FlatRims {
+    met: Cell<bool>,
+}
+
+impl FlatRims {
+    /// Notes that a wall was ended so.
+    pub fn note(&self) {
+        self.met.set(true);
+    }
+
+    /// Whether one was since this was last called.
+    pub fn take(&self) -> bool {
         self.met.replace(false)
     }
 }
@@ -4990,6 +5037,9 @@ pub struct Kernel {
     /// Not upstream (tangency-labs/solidcraft#35983): how a shell's inset takes the faces through
     /// the end of a ball's zone that are not tangent to the ball.
     pub zone_crossings: ZoneCrossings,
+    /// Not upstream (tangency-labs/solidcraft#46115): whether a shell ended a wall square at an open
+    /// face that its inset crosses further in.
+    pub flat_rims: FlatRims,
     /// Not upstream (tangency-labs/solidcraft#40879): how a shell takes a flat beside an open face
     /// that is as wide as its wall is thick.
     pub closed_ledges: ClosedLedges,
@@ -5248,6 +5298,7 @@ impl Kernel {
             narrow_gaps: NarrowGaps::default(),
             parted_edges: PartedEdges::default(),
             zone_crossings: ZoneCrossings::default(),
+            flat_rims: FlatRims::default(),
             closed_ledges: ClosedLedges::default(),
             whole_rims: WholeRims::default(),
             split_rims: SplitRims::default(),
@@ -5460,6 +5511,7 @@ impl Kernel {
             narrow_gaps: NarrowGaps::default(),
             parted_edges: PartedEdges::default(),
             zone_crossings: ZoneCrossings::default(),
+            flat_rims: FlatRims::default(),
             closed_ledges: ClosedLedges::default(),
             whole_rims: WholeRims::default(),
             split_rims: SplitRims::default(),

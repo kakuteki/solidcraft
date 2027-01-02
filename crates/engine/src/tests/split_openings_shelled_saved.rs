@@ -147,6 +147,31 @@ fn a_shell_open_at_one_half_of_a_lying_dome_saved_by_0_80_0_gets_its_rim_back() 
     holds(&mut s, "rebuilt", &[("P", flat + PI * 7.0 * 7f64.sqrt() / 3.0, 8)]);
 }
 
+/// #46125: `shell-half-of-a-split-dome-filleted-inside-0.80.0.sc`, saved by SolidCraft 0.80.0, is
+/// the pin with its side split too, at 225 degrees, shelled 1 inward and open at one half of the dome
+/// and at the half of the side below the other, then rounded 0.5 where the bottom meets the inner side.
+/// 0.80.0 kept that dome's rim, by another try at the shell, and the round names the inner side as that
+/// try names it. So the shell is still made so: nothing is said, and nothing is lost.
+///
+/// The hollow is half of the cylinder r 3 from z = 1 to 10 and half of the cylinder r 4 there; above it
+/// half of the ball r 3, and half of the ball r 4 within the cylinder r 3.
+#[test]
+fn a_fillet_in_a_shell_below_half_a_dome_saved_by_0_80_0_keeps_its_edge() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/shell-half-of-a-split-dome-filleted-inside-0.80.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    let shelled = PI * (38.5 + 64.0 / 3.0 + 7.0 * 7f64.sqrt() / 3.0);
+    // the round's section, and its moment about the inner side
+    let (area, moment) = ((1.0 - PI / 4.0) / 4.0, 1.0 / 16.0 - PI / 16.0 * (0.5 - 2.0 / (3.0 * PI)));
+    let round = PI * (3.0 * area - moment);
+    holds(&mut s, "shown as saved", &[("P", shelled + round, 13)]);
+    let said = s.settle_recheck(true).join(" ");
+    assert!(said.is_empty(), "{said}");
+    run(&mut s, "timeline.compute_all", json!({}));
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+    holds(&mut s, "rebuilt", &[("P", shelled + round, 13)]);
+}
+
 /// #36820: `shell-split-dome-four-rim-pieces-0.78.0.sc`, saved by SolidCraft 0.78.0, is the same
 /// part split at 135 degrees. The seam of its side, the ball's and the split's two ends cut the
 /// edge below the dome in four, and 0.78.0 cut the rim flat at z = 10, `128 pi`.
@@ -164,6 +189,43 @@ fn a_shell_open_at_a_dome_with_its_rim_in_four_saved_by_0_78_0_gets_its_rim_back
     run(&mut s, "edit.undo", json!({}));
     assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
     holds(&mut s, "rebuilt", &[("P", PI * (128.0 + 16.0 * 3f64.sqrt()), 6)]);
+}
+
+/// #46115: `shell-dome-beside-hole-flat-rim-0.79.0.sc`, saved by SolidCraft 0.79.0, holds two pins of
+/// radius 20 and height 36 with a half ball on top and an upright hole of radius 4, 9 beside the
+/// axis, shelled open at the ball. 0.79.0 cut both rims flat where the ball begins.
+/// - Pin, wall 10: 48869.613705 as saved. The cavity is the pin within the radius 10 and above
+///   z = 10, less the cylinder of radius 14 about the hole, so 55622.684033 is left.
+/// - Thick, wall 14: 54260.586570 as saved. The cylinder of radius 18 about the hole holds all of
+///   the cavity, so there is none: the shell is refused, and the pin stays solid, 59299.638372.
+///
+/// The volumes are slices along z, each a disc less what it shares with the hole's, worked out
+/// without the kernel. The design opens as saved, the note names both, and Undo shows them rebuilt.
+#[test]
+fn pins_open_at_a_dome_beside_a_hole_saved_by_0_79_0_say_what_changed() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/shell-dome-beside-hole-flat-rim-0.79.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+    let shown = |s: &mut Session, when: &str, want: [(&str, f64); 2]| {
+        let m = run(s, "inspect.measure", json!({}));
+        for (name, volume) in want {
+            let body = m["bodies"].as_array().unwrap().iter().find(|b| b["name"] == name);
+            let got = body.and_then(|b| b["volume_mm3"].as_f64()).unwrap_or_else(|| panic!("{when}: no {name} in {m}"));
+            assert!(rel(got, volume) < 1e-9, "{when}: {name} {got} against {volume}");
+        }
+    };
+    let saved = [("Pin", 48_869.613_705_024_6), ("Thick", 54_260.586_569_901_8)];
+    shown(&mut s, "shown as saved", saved);
+    let said = s.settle_recheck(true).join(" ");
+    assert!(said.contains("Pin") && said.contains("Thick"), "{said}");
+    shown(&mut s, "kept as saved", saved);
+    run(&mut s, "edit.undo", json!({}));
+    let refused: Vec<&str> = s.model.results.iter().filter_map(|r| r.error.as_deref()).collect();
+    assert!(
+        refused.len() == 1 && refused[0].contains("a wall of 14 mm: the walls around the part's holes and cuts leave no room for a hollow"),
+        "{refused:?}"
+    );
+    shown(&mut s, "rebuilt", [("Pin", 55_622.684_032_8), ("Thick", 59_299.638_372_4)]);
 }
 
 /// #38184: `shell-loft-seam-at-start-refused-0.69.0.sc`, saved by SolidCraft 0.69.0, is a loft

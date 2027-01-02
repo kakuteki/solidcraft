@@ -33,15 +33,17 @@ fn a_panic_is_an_error_and_the_kernel_is_fresh_after() {
     assert!(inside);
 }
 
-/// A shell that keeps a dome's rim up to its splits and does not stand is made by the next way the
-/// kernel names, at last by the one from before such rims were kept, and that is the answer, a
-/// refusal too; no other shell is made twice (tangency-labs/solidcraft#46125).
+/// A shell with a dome's rim that ends at splits is made first as it was before such rims were kept,
+/// where a try at it holds every rim so; one that does not stand is made by the next way the kernel
+/// names, at last by the one from before, and that is the answer, a refusal too. Where no try needed
+/// such a rim that is the first answer, and only a dome that lies otherwise than its wall is placed
+/// and the shell made once more. No other shell is made twice (tangency-labs/solidcraft#46125).
 #[test]
 fn a_shell_with_a_split_rim_is_made_again_only_where_it_does_not_stand() {
-    use SplitRim::{AsItLies, InTheWay, Placed};
-    // the ways asked for, and the answer, for a shell that comes out by `builds` alone and where
-    // the kernel names `next` after the first way
-    let tries = |next: Option<SplitRim>, builds: Option<SplitRim>| {
+    use SplitRim::{AsItLies, InTheWay, Placed, PlacedLast, Unneeded};
+    // the ways asked for, and the answer, for a shell that comes out by `builds` alone, on a body
+    // whose rim needs its splits to be held or not, on a dome placed about its wall's axis or not
+    let tries = |needs: bool, leans: bool, builds: Option<SplitRim>| {
         let mut asked = Vec::new();
         let answer = settling_split_rims(
             || {
@@ -49,10 +51,10 @@ fn a_shell_with_a_split_rim_is_made_again_only_where_it_does_not_stand() {
                 asked.push(way);
                 let rims = solidcore::kernel::SplitRims::default();
                 rims.begin(way);
-                if way != InTheWay && next.is_some() {
+                if rims.sought() && needs {
                     rims.keep();
                 }
-                if way != InTheWay && next == Some(Placed) {
+                if rims.sought() && leans {
                     rims.lean();
                 }
                 if let Some(next) = rims.next_way() {
@@ -69,35 +71,31 @@ fn a_shell_with_a_split_rim_is_made_again_only_where_it_does_not_stand() {
         assert_eq!(split_rim_way(), InTheWay, "left on");
         (asked, answer)
     };
-    let upright = Some(InTheWay);
-    let lying = Some(Placed);
-    assert_eq!(
-        tries(upright, Some(AsItLies)),
-        (vec![AsItLies], Ok(AsItLies))
-    );
-    assert_eq!(
-        tries(upright, Some(InTheWay)),
-        (vec![AsItLies, InTheWay], Ok(InTheWay))
-    );
-    assert_eq!(
-        tries(upright, None),
-        (vec![AsItLies, InTheWay], Err(InTheWay))
-    );
-    assert_eq!(tries(lying, Some(AsItLies)), (vec![AsItLies], Ok(AsItLies)));
-    assert_eq!(
-        tries(lying, Some(Placed)),
-        (vec![AsItLies, Placed], Ok(Placed))
-    );
-    assert_eq!(
-        tries(lying, Some(InTheWay)),
-        (vec![AsItLies, Placed, InTheWay], Ok(InTheWay))
-    );
-    assert_eq!(
-        tries(lying, None),
-        (vec![AsItLies, Placed, InTheWay], Err(InTheWay))
-    );
-    // no such rim: the one try, whatever comes of it
-    assert_eq!(tries(None, None), (vec![AsItLies], Err(AsItLies)));
+    for (needs, leans, ways, refusal) in [
+        // no such rim: the one try, whatever comes of it
+        (false, false, vec![Unneeded], Unneeded),
+        (false, true, vec![Unneeded, PlacedLast], Unneeded),
+        (true, false, vec![Unneeded, AsItLies, InTheWay], InTheWay),
+        (
+            true,
+            true,
+            vec![Unneeded, AsItLies, Placed, InTheWay],
+            InTheWay,
+        ),
+    ] {
+        for (i, &way) in ways.iter().enumerate() {
+            assert_eq!(
+                tries(needs, leans, Some(way)),
+                (ways[..=i].to_vec(), Ok(way)),
+                "{needs} {leans}"
+            );
+        }
+        assert_eq!(
+            tries(needs, leans, None),
+            (ways, Err(refusal)),
+            "{needs} {leans}"
+        );
+    }
 }
 
 /// After a panic the kernel is replaced (a mark the panicking call left on it is gone, and the
