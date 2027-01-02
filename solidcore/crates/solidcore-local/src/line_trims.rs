@@ -7,7 +7,9 @@
 //! its end, or short of it where the loose edge bows inwards. A trim is held to its edge at the
 //! same parameter, so it is off by the gap there, though every point of it lies on the edge's line.
 
+use crate::eval::uv::{domain, project};
 use crate::eval::vec::VecExt as _;
+use crate::eval::EvalSurface;
 use crate::math::Vec3;
 
 /// A flat face's plane: (u, v) is the point `origin + u_axis * u + v_axis * v`. The axes need be
@@ -27,13 +29,14 @@ impl Plane {
         self.origin + self.u_axis * u + self.v_axis * v
     }
 
-    /// The (u, v) of the plane's point nearest `p` (not finite where the axes span no plane).
-    fn foot(&self, p: Vec3) -> [f64; 2] {
-        let (u, v, p) = (self.u_axis, self.v_axis, p - self.origin);
-        let (uu, uv, vv) = (u.dot(u), u.dot(v), v.dot(v));
-        let (pu, pv) = (p.dot(u), p.dot(v));
-        let whole = uu * vv - uv * uv;
-        [(pu * vv - pv * uv) / whole, (pv * uu - pu * uv) / whole]
+    /// The (u, v) of the plane's point nearest `p`, `None` where the axes span no plane.
+    fn foot(&self, p: Vec3) -> Option<[f64; 2]> {
+        let plane = EvalSurface::Plane {
+            origin: self.origin,
+            du: self.u_axis,
+            dv: self.v_axis,
+        };
+        project(&plane, &domain(&plane), p, None, f64::INFINITY)
     }
 }
 
@@ -56,13 +59,13 @@ pub struct Edge {
 /// - it is within the edge's tolerance of the edge at both ends, so all along;
 /// - the edge lies off the plane by more than its tolerance;
 /// - at an end the vertex does not cover both the edge's end and where the trim ended;
-/// - a number is not finite.
+/// - the axes span no plane, or a number is not finite.
 #[must_use]
 pub fn drawn_from_edge(plane: &Plane, edge: &Edge, trim: [[f64; 2]; 2]) -> Option<[[f64; 2]; 2]> {
     let [from, to] = edge.line;
     let ends = edge.interval.map(|t| from + (to - from) * t);
     let was = trim.map(|uv| plane.at(uv));
-    let feet = ends.map(|p| plane.foot(p));
+    let feet = [plane.foot(ends[0])?, plane.foot(ends[1])?];
     let within = |a: [Vec3; 2], b: [Vec3; 2], reach: [f64; 2]| {
         let near = a.into_iter().zip(b).map(|(a, b)| a.dist(b));
         near.zip(reach).all(|(gap, reach)| gap <= reach)
