@@ -353,9 +353,9 @@ impl FaceSet {
     /// only at an edge past which the hollow opens square, one of `rims` ([`square_rims`]).
     ///
     /// A wall that a seam or a split parts is one wall. A piece of it may be nearer elsewhere too,
-    /// where another piece of it is nearer still, at such an edge: beside an open half of a dome
-    /// the hollow comes near the closed half at the split, and near the top of the dome also to the
-    /// piece of that half past the ball's own seam (solidcraft#46125).
+    /// where another piece of it is as near, to `within`, or nearer, at such an edge: beside an open
+    /// half of a dome the hollow comes near the closed half at the split, and near the top of the
+    /// dome also to the piece of that half past the ball's own seam (solidcraft#46125).
     #[allow(clippy::too_many_arguments)]
     fn thin_out(
         &self,
@@ -385,7 +385,7 @@ impl FaceSet {
             others.push((pieces, p.distance(foot)));
         }
         let beside_a_rim = |(pieces, far): &(BTreeSet<FaceId>, f64)| {
-            let mut nearer = at_a_rim.iter().filter(|(_, d)| d <= far);
+            let mut nearer = at_a_rim.iter().filter(|(_, d)| *d <= far + within);
             nearer.any(|(g, _)| pieces.contains(g))
         };
         Ok(!near.is_empty() && others.iter().all(beside_a_rim))
