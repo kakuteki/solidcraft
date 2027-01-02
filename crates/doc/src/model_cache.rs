@@ -1351,10 +1351,15 @@ impl PendingChecks {
     /// Returns whether `saved` stands: not when a check healed a part that the saved states do
     /// not yet carry ([`kernel::ImportChecks::heals`]), since its states hold the import as it
     /// was first shown, and the model evaluates it again as its healed bodies (with other
-    /// fingerprints). `saved` is then left as it was.
+    /// fingerprints). Nor when a check failed in the kernel before it had checked every part
+    /// ([`kernel::ImportChecks::gave_up`]): a design opened with that model would not check the
+    /// parts left. `saved` is then left as it was.
     #[must_use]
     pub fn settle(self, saved: &mut SavedModel) -> bool {
-        if self.0.iter().any(|(_, known, report)| report.settled().is_some() && report.checks.heals().is_some_and(|h| *known != Some(h.digest()))) {
+        let incomplete = |known: &Option<u64>, checks: &kernel::ImportChecks| {
+            checks.gave_up() || checks.heals().is_some_and(|h| *known != Some(h.digest()))
+        };
+        if self.0.iter().any(|(_, known, report)| report.settled().is_some() && incomplete(known, &report.checks)) {
             return false;
         }
         for (k, _, report) in self.0 {

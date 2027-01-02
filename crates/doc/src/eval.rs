@@ -14962,13 +14962,19 @@ impl Model {
                 digests.heals.insert(r.id, (*text, ImportHeal::Bodies(heals)));
                 stale_from = Some(stale_from.map_or(i, |s| s.min(i)));
             }
-            let fresh = !known && run.issues().is_some_and(|i| !i.is_empty()) && !told.iter().any(|(id, t)| *id == r.id && t == run);
+            // A run that failed in the kernel is told of, but is not complete: the import is evaluated
+            // again, as after a stopped one, and no model is saved with it. Failing the same way
+            // again is not news.
+            let gave_up = run.gave_up();
+            let same = |t: &kernel::ImportChecks| t == run || (gave_up && t.gave_up() && t.issues() == run.issues());
+            let fresh = !known && run.issues().is_some_and(|i| !i.is_empty()) && !told.iter().any(|(id, t)| *id == r.id && same(t));
             if fresh {
                 told.push((r.id, run.clone()));
             }
             let settled = report.current().into_owned();
             r.warning = import_warning(&settled.issues.iter().map(|i| i.detail.as_str()).collect::<Vec<_>>());
             r.import_report = (!settled.issues.is_empty()).then(|| Arc::new(settled));
+            r.stale |= gave_up;
             if fresh {
                 found.push(r.id);
             }
