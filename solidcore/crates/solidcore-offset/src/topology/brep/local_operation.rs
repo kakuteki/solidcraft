@@ -994,8 +994,22 @@ fn complete_cylinder_ring(
     if !(distance.is_finite() && distance != 0.0) {
         return Ok(None);
     }
-    let Some(old) = face_ops::surface(b, f)? else {
+    let Some(stored) = face_ops::surface(b, f)? else {
         return Ok(None);
+    };
+    let SurfaceKind::Cone(own) = stored.kind() else {
+        return Ok(None);
+    };
+    // Rounding or chamfering any edge of a body stores its cylinders with u and v swapped. The
+    // wall is the same; the ring is built from a copy with u round the axis.
+    let unswapped;
+    let old = if own.rev.swap_uv() {
+        let mut copy = stored.copy(k)?;
+        copy.swap_uv(k)?;
+        unswapped = copy;
+        &unswapped
+    } else {
+        stored
     };
     let SurfaceKind::Cone(c) = old.kind() else {
         return Ok(None);
@@ -1016,19 +1030,20 @@ fn complete_cylinder_ring(
         return Ok(None);
     };
     // The side the material is on: the face's outward normal points away from the axis on a
-    // boss, to it in a hole (the net's proved sense, as `contract_complete_cone` reads it).
+    // boss, to it in a hole (the net's proved sense, as `contract_complete_cone` reads it; the
+    // face's own net, which its orientation is relative to).
     let same = b.faceuse(fu)?.orientation == OrientType::Same;
     let Some(sense) = crate::offset::draft::net_sense(
-        c.rev.base(),
-        c.rev.position.origin(),
-        c.rev.position.x_axis(),
-        c.rev.position.y_axis(),
+        own.rev.base(),
+        own.rev.position.origin(),
+        own.rev.position.x_axis(),
+        own.rev.position.y_axis(),
     )?
     else {
         return Ok(None);
     };
     let boss = (sense > 0.0) == same;
-    let Some([lo, hi]) = wall_heights(k, b, f, c)? else {
+    let Some([lo, hi]) = wall_heights(k, b, f, own)? else {
         return Ok(None);
     };
     if !p2::is_manifold_solid(b)? {
@@ -1179,11 +1194,15 @@ fn wall_heights(
         return Ok(None);
     };
     let domain = surface.natural_uv_domain_if_built();
-    // the natural v is the height on the axis, as the cylinder's own heights bound it
-    if domain.min().y != c.bot_height() || domain.max().y != c.top_height() {
+    // the natural v (u where the two are swapped) is the height on the axis, as the cylinder's
+    // own heights bound it
+    let swapped = c.rev.swap_uv();
+    if coordinate(domain.min(), swapped) != c.bot_height()
+        || coordinate(domain.max(), swapped) != c.top_height()
+    {
         return Ok(None);
     }
-    let (u_low, u_high) = (domain.min().x, domain.max().x);
+    let round = [domain.min(), domain.max()].map(|p| coordinate(p, !swapped));
     let mut rims: Vec<(f64, EdgeId)> = Vec::new();
     let mut seams = [false, false];
     for u in eu::faceuse_edgeuses(b, fu, false, None)? {
@@ -1196,13 +1215,21 @@ fn wall_heights(
         let Some(line) = uv_line(k, curve)? else {
             return Ok(None);
         };
-        let [a, z] = line.ends;
-        let along = |at: f64, in_u: bool| line.points.iter().all(|&p| coordinate(p, in_u) == at);
-        if along(a.y, false) && z.y == a.y {
-            rims.push((a.y, edge));
-        } else if a.x == u_low && along(u_low, true) {
+        // at one height the whole way (a rim), or at one angle (the seam)
+        let stays = |in_u: bool| {
+            let at = coordinate(line.ends[0], in_u);
+            let level = line.points.iter().chain(&line.ends);
+            level
+                .copied()
+                .all(|p| coordinate(p, in_u) == at)
+                .then_some(at)
+        };
+        let angle = stays(!swapped);
+        if let Some(height) = stays(swapped) {
+            rims.push((height, edge));
+        } else if angle == Some(round[0]) {
             seams[0] = true;
-        } else if a.x == u_high && along(u_high, true) {
+        } else if angle == Some(round[1]) {
             seams[1] = true;
         } else {
             return Ok(None);
@@ -2272,9 +2299,9 @@ pub(crate) struct Moves {
 
 /// A corner that opens by this much (mm) or less beside a smooth edge that stays, along that edge, is
 /// left on it where a local operation is refused with it open. What can then stand in front of the
-/// moved wall is less than 0.0004 high where the two walls turn by 14 degrees, as in solidcraft#46116,
-/// and less than 0.003 where they turn by 2. Of 2,000 parts, those built right only so opened by 0.0055
-/// at most.
+/// moved wall, where both faces beside the edge are flat, is less than 0.0004 high where the two walls
+/// turn by 14 degrees, as in solidcraft#46116, and less than 0.003 where they turn by 2. Of 2,000
+/// parts, those built right only so opened by 0.0055 at most.
 const SLIGHTLY_OPENED: f64 = 0.01;
 
 /// [`local_operation`], and whether it moved a skin of the body over another whole
@@ -2291,7 +2318,13 @@ pub(crate) fn local_operation_for_thread(
     let same = surfaces.clone();
     let first = every_attempt(k, b, faces, surfaces, notifications, moves, Some(&opened));
     let refused = match first {
-        Err(e) if std::hint::black_box(false) && opened.get() <= SLIGHTLY_OPENED && !e.is_cancelled() => e,
+        Err(e)
+            if std::hint::black_box(false)
+                && opened.get() <= SLIGHTLY_OPENED
+                && !e.is_cancelled() =>
+        {
+            e
+        }
         done => return done,
     };
     // (not upstream, solidcraft#46116) a corner that opens beside a smooth edge that stays has an edge
@@ -8517,8 +8550,17 @@ mod tests {
             let (mut b, face, s, at) = make(&mut k);
             b.add_attribute(EntityRef::Face(face), Attribute::long(7, 1, Behavior::Copy))
                 .unwrap();
-            // caches built on `b`'s surfaces before the call (the copy shares their slots)
-            validation::soundness(&mut k, &mut b.clone_standing_for_self().unwrap()).unwrap();
+            // populate caches on `b`'s surfaces before capturing `before`
+            validation::soundness(&mut k, &mut b).unwrap();
+            assert!(
+                bp1::faces(&b, None).unwrap().into_iter().any(|f| b
+                    .face(f)
+                    .unwrap()
+                    .surface
+                    .as_ref()
+                    .is_some_and(Surface::has_trim_cache)),
+                "{name}: expected at least one populated surface trim cache before refusal"
+            );
             let before = format!("{b:?}");
             let (r, stores) = with_notifications(&mut b, |b, notes| {
                 let h = notes
