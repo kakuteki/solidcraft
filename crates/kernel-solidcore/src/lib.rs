@@ -174,6 +174,7 @@ mod issue_851_tests;
 mod issue_871_tests;
 #[cfg(test)]
 mod join_between_caps_tests;
+#[allow(dead_code)]
 mod line_trims;
 pub use solidcore_ops::joint_offset;
 pub use solidcore_ops::with_searched_sizes;
