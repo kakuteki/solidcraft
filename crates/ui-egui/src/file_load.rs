@@ -2515,11 +2515,10 @@ fn compute_sheet_batch(
             Ok(())
         })
     });
-    let listed = |name: &str| -> Vec<Value> { exports.iter().filter_map(|reply| reply[name].as_array()).flatten().cloned().collect() };
-    let (outside_sheet, other_configuration) = (listed("outside_sheet"), listed("other_configuration"));
+    let outside_sheet: Vec<Value> = exports.iter().filter_map(|reply| reply["outside_sheet"].as_array()).flatten().cloned().collect();
     // Keep each actual command reply, in commit order. Unselected or uncommitted sheets
     // contribute neither a reply nor a finding. A late Cancel after the final commit stays success.
-    let result = json!({"exports": exports, "outside_sheet": outside_sheet, "other_configuration": other_configuration});
+    let result = json!({"exports": exports, "outside_sheet": outside_sheet});
     if let Err(mut failure) = completed {
         failure.partial_result = Some(result);
         return Err(failure);
@@ -3335,15 +3334,14 @@ fn land_now(app: &mut SolveApp, mut running: Running) {
                 }
                 Err(failure) if request.sheet_batch.is_some() => {
                     outcome = if running.cancelled() { Outcome::Cancelled } else { Outcome::Failed(failure.text.clone()) };
-                    let written = failure.partial_result.as_ref();
-                    let count = written.map_or(0, |reply| crate::drawing_workspace::export::outside_count(&reply["outside_sheet"]));
-                    let other = written.is_some_and(crate::drawing_workspace::export::shows_other_configuration);
+                    let count =
+                        failure.partial_result.as_ref().map_or(0, |reply| crate::drawing_workspace::export::outside_count(&reply["outside_sheet"]));
                     let status = if count == 0 {
                         failure.text.clone()
                     } else {
                         tr!("drawing_export.batch_outside", status = &failure.text, count = &count.to_string())
                     };
-                    app.set_status(crate::drawing_workspace::export::with_other_configuration(status, other), !running.cancelled());
+                    app.set_status(status, !running.cancelled());
                     request.answer_failure(&failure);
                 }
                 _ if running.cancelled() => {
