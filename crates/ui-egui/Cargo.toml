@@ -180,6 +180,10 @@ name = "broken_view_preview"
 path = "tests/broken_view_preview.rs"
 
 [[test]]
+name = "window_pictures"
+path = "tests/window_pictures.rs"
+
+[[test]]
 name = "integration"
 path = "tests/integration.rs"
 
