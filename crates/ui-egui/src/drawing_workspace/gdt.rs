@@ -1260,6 +1260,40 @@ mod tests {
         assert_eq!(saved(&app), [(id, String::new())]);
     }
 
+    /// #46383: on a sheet in inches the panel's lengths are inches, as the frame on the sheet reads,
+    /// and one typed with a unit keeps it. A frame opened and kept keeps its size to the last digit.
+    #[test]
+    fn a_sheet_in_inches_takes_its_tolerance_in_inches() {
+        crate::i18n::install();
+        let mut session = solidcraft_engine_app::session();
+        let mut run = |command: &str, params: Value| session.execute(command, &params).unwrap_or_else(|e| panic!("{command}: {e}"));
+        run("solid.box", json!({"length": 40, "width": 30, "height": 5}));
+        run("document.units", json!({"units": "in"}));
+        run("drawing.create", json!({}));
+        let view = run("drawing.view.base", json!({"sheet": "Sheet 1", "view": "top", "scale": "2:1"}))["view"].clone();
+        let view = ids::decode(view.as_str().unwrap()).unwrap();
+        let mut app = SolveApp::new(session, crate::Services::default());
+        let standard = standard_of(&app);
+        let saved = |app: &SolveApp| app.session.drawing("test").unwrap().feature_frames.iter().map(|f| (f.id, f.zone.value_mm)).collect::<Vec<_>>();
+        start(&mut app, Kind::Frame, None);
+        let draft = app.drawing_workspace.gdt.as_mut().unwrap();
+        assert!((draft.frame(standard).unwrap().zone.value_mm - 0.127).abs() < 1e-12, "it starts with 0.005 in: {}", draft.tolerance);
+        draft.picked = Some(Picked { view, controls: json!({"edge": [20, 0, 5]}), feature: Feature::Surface, round: false, end: None });
+        (draft.view, draft.at) = (Some(view), Some([0.0, 40.0]));
+        draft.tolerance = "0.01".into();
+        assert!(commit(&mut app, standard));
+        let [(id, size)] = saved(&app).try_into().unwrap();
+        assert!((size - 0.254).abs() < 1e-12, "0.01 in is {size} mm");
+        for (shown, typed) in [("0.01", "0.2 mm"), ("0.007874015748", "0.007874015748")] {
+            start(&mut app, Kind::Frame, Some(id));
+            let draft = app.drawing_workspace.gdt.as_mut().unwrap();
+            assert_eq!(draft.tolerance, shown);
+            draft.tolerance = typed.into();
+            assert!(commit(&mut app, standard));
+            assert_eq!(saved(&app), [(id, 0.2)], "{typed}");
+        }
+    }
+
     /// #30321: small letters typed into the panel's own field become the capitals the lettering has.
     #[test]
     fn small_letters_typed_beside_a_tolerance_become_capitals() {
