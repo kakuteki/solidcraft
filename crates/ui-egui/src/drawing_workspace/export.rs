@@ -133,31 +133,14 @@ pub(crate) fn outside_count(outside: &Value) -> usize {
     distinct(outside.as_array().into_iter().flatten().map(|finding| finding["object"].to_string()))
 }
 
-/// Whether `reply`, a `drawing.export` or `drawing.print` reply, lists a title block or parts list
-/// with the mass, material or quantity of a configuration its sheet doesn't show
-/// (`other_configuration`). Not for a reply without the list, as another export's.
-pub(crate) fn shows_other_configuration(reply: &Value) -> bool {
-    reply["other_configuration"].as_array().is_some_and(|found| !found.is_empty())
-}
-
-/// `status`, which ends its sentence, and after it, when `other`, that a title block or parts list
-/// isn't of the configuration its sheet shows.
-pub(crate) fn with_other_configuration(status: String, other: bool) -> String {
-    if other { tr!("drawing_export.status_other_configuration", status = &status) } else { status }
-}
-
 /// The status once an export is written to `path`, with `reply` what the command answered: where it
-/// is, how many objects lie outside the sheet when any do, and whether a title block or parts list
-/// isn't of the configuration its sheet shows. The file is written either way.
+/// is, and how many objects lie outside the sheet when any do. The file is written either way.
 pub(crate) fn saved_status(path: &str, reply: &Value) -> String {
-    let other = shows_other_configuration(reply);
-    let status = match outside_count(&reply["outside_sheet"]) {
-        0 if other => return tr!("ui.drawing_export.saved_other_configuration", path = path),
-        0 => return tr!("ui.saved_to", path = path),
+    match outside_count(&reply["outside_sheet"]) {
+        0 => tr!("ui.saved_to", path = path),
         1 => tr!("ui.drawing_export.saved_outside_one", path = path),
         count => tr!("ui.drawing_export.saved_outside_other", path = path, count = &count.to_string()),
-    };
-    with_other_configuration(status, other)
+    }
 }
 
 /// Ask where to write it, then write it in the background.
