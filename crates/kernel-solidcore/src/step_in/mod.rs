@@ -2929,9 +2929,15 @@ fn step_import_selection_with_workers(text: &str, workers: usize, body_index: Op
     })
 }
 
-/// The import the recent imports still hold for `key`, read healing its parts or not (`heal`).
+/// The import the recent imports still hold for `key`, read healing its parts or not (`heal`). Not
+/// one whose checks were cancelled: nothing they found is kept, so the next read checks the parts.
 fn recent(key: ImportKey, heal: bool) -> Option<Arc<StepImport>> {
-    RECENT.lock().ok()?.iter().filter(|r| r.key == key && r.heal == heal).find_map(|r| r.import.upgrade())
+    let imp = RECENT.lock().ok()?.iter().filter(|r| r.key == key && r.heal == heal).find_map(|r| r.import.upgrade())?;
+    let checks = &imp.report.checks;
+    if checks.cancelling() || checks.stopped() {
+        return None;
+    }
+    Some(imp)
 }
 
 /// The cache key of a STEP text and selection: a whole read and a selected one are apart.
