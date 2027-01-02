@@ -8646,6 +8646,51 @@ fn a_cancelled_import_check_keeps_nothing_it_found() {
     assert!(model.saved_if_checked(&doc).is_none(), "no model until it is checked again");
 }
 
+/// An import's check that fails in the kernel between two parts says so of the part it has not
+/// checked, once, and no model is saved with that: a design opened with it would never check the
+/// part. The next evaluation does.
+#[test]
+fn a_model_whose_import_check_failed_part_way_is_not_saved() {
+    let doc = placed_imports(1);
+    let import = doc.features[0].id;
+    let FeatureKind::Import { step, .. } = &doc.features[0].kind else { panic!("an import") };
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    assert!(model.saved(&doc).is_some(), "saved once its parts are checked");
+    // The import's text read anew (`end` makes it another text), its check failing after one part.
+    let failed = |end: &str| {
+        let deferred = kernel::ImportChecks::defer_on_this_thread(true);
+        let read = kernel::step_import_shared(&format!("{step}{end}"));
+        kernel::ImportChecks::defer_on_this_thread(deferred);
+        let read = read.unwrap();
+        let mut asked = 0;
+        read.report.checks.wait_until(|| {
+            asked += 1;
+            assert!(asked < 2, "a failure between two parts' checks (made by the test)");
+            false
+        });
+        assert!(read.report.checks.gave_up());
+        Some(Arc::new(read.report.clone()))
+    };
+    let at = model.results.iter().position(|r| r.id == import).unwrap();
+    model.results[at].import_report = failed("\n");
+    assert!(model.saved(&doc).is_none(), "a save that waited for the check keeps no model");
+    model.settle_import_checks();
+    let r = &model.results[at];
+    assert!(r.warning.as_deref().is_some_and(|w| w.contains("SMLib's check could not run")), "{:?}", r.warning);
+    assert!(r.stale, "the import is evaluated again, so its parts are checked");
+    assert!(model.saved_if_checked(&doc).is_none(), "no model until they are");
+    assert_eq!(model.take_import_notices(), [import]);
+    model.results[at].import_report = failed("\n\n");
+    model.settle_import_checks();
+    assert!(model.take_import_notices().is_empty(), "the same failure again is not news");
+
+    model.evaluate(&doc);
+    assert!(model.saved(&doc).is_some(), "both parts are checked now");
+    model.settle_import_checks();
+    assert_eq!(model.results[at].warning, None);
+}
+
 /// A feature-check batch that ends within a second never shows an operations row, so a short
 /// check after an edit does not flash over the view.
 #[test]
