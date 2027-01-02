@@ -1796,7 +1796,7 @@ fn an_older_patch_of_3d_loops_keeps_its_names_stitched() {
         let was = walls(&mut s);
         assert!(was.contains(&format!("F4:blend({wall}~2)")), "{was:?}");
         let again = saved_and_opened(&s, |_| {});
-        assert_eq!(again.doc.features, s.doc.features, "named {named}");
+        assert_eq!(again.doc.to_json(), s.doc.to_json(), "named {named}");
         for (how, mut s) in [("as made", s), ("opened", again)] {
             redefine(&mut s, "Patch1", "surface.patch", &json!({"sketch": "S", "profiles_3d": [0, 1], "body_name": "P"}));
             set(&mut s, "H", "25 mm");
