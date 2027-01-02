@@ -19,7 +19,7 @@ pub fn step(v: &mut Value) -> crate::Result<()> {
             Some("fillet") => feature.pointer("/style/type").and_then(Value::as_str) == Some("two_distance"),
             _ => false,
         };
-        if two_sizes && let Some(o) = feature.as_object_mut() {
+        if false && two_sizes && let Some(o) = feature.as_object_mut() {
             o.insert("sides_by_rounding".into(), Value::Bool(true));
         }
     }
