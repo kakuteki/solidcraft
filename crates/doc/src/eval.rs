@@ -3530,8 +3530,7 @@ impl ModelState {
         };
         // What a cut that split a body says, with the pieces named as they are now (#29302). One
         // that used up its tool as well leaves as many bodies as there were.
-        let made_piece = || self.bodies.apart_from(&before.bodies).any(|(_, b)| b.feature == f.id && b.split_from.is_some());
-        let split = || self.bodies.len() > before.bodies.len() || made_piece();
+        let split = || self.bodies.len() > before.bodies.len();
         let names_before: Option<Vec<String>> =
             (takes_material(doc, f, 0) && split()).then(|| before.bodies.iter().map(|b| b.name.clone()).collect());
         match names_before.and_then(|names| kernel::guard(&f.name, || Ok(cut_split_note(doc, &names, self))).ok().flatten()) {
@@ -45998,35 +45997,14 @@ fn eval_feature_on_any(
 /// another leg, and what a copied cut splits off it is a piece of that leg.
 fn cut_split_note(doc: &Document, before: &[String], st: &ModelState) -> Option<CutSplit> {
     let added: Vec<&ModelBody> = st.bodies.iter().filter(|b| !before.contains(&b.name)).collect();
-    // The body of `before` that an added one was split off.
-    let cut = |piece: &ModelBody| -> Option<&String> {
-        // A cut made in several places can split a piece it has just made: up to the whole body.
-        let mut at = piece;
-        for _ in &added {
-            let Some(from) = at.split_from.as_deref() else { break };
-            if let Some(base) = before.iter().find(|base| *base == from) {
-                return Some(base);
-            }
-            let Some(above) = added.iter().copied().find(|b| b.name == from) else { break };
-            at = above;
-        }
-        if is_no_piece(doc, at) || at.kept_removed {
-            return None;
-        }
-        // A piece that the cut changed again after it was split off no longer says so: its name
-        // does, numbered after the body's.
-        let numbered = |base: &&String| at.name.strip_prefix(base.as_str()).is_some_and(|rest| rest.starts_with(" ("));
-        before.iter().filter(numbered).max_by_key(|base| base.len())
-    };
-    let pieces: Vec<(&String, &ModelBody)> = added.iter().filter_map(|b| Some((cut(b)?, *b))).collect();
-    if pieces.is_empty() {
-        return None;
-    }
+    let _ = doc;
     let splits: Vec<(String, Vec<String>)> = before
         .iter()
         .filter_map(|base| {
-            let off = pieces.iter().filter(|(from, _)| *from == base).map(|(_, b)| *b);
-            let pieces: Vec<String> = st.body(base).into_iter().chain(off).map(|b| b.name.clone()).collect();
+            // A piece renamed since has a name of its own, and says what it was split off.
+            let prefix = format!("{base} (");
+            let piece = |b: &&ModelBody| b.name.starts_with(&prefix) || b.split_from.as_deref() == Some(base.as_str());
+            let pieces: Vec<String> = st.body(base).into_iter().chain(added.iter().copied().filter(piece)).map(|b| b.name.clone()).collect();
             (pieces.len() > 1).then(|| (base.clone(), pieces))
         })
         .collect();
@@ -46108,7 +46086,7 @@ impl CutSplit {
             cut.body(name).and_then(|b| b.body.volume_at(0.0)).map_or_else(|| "?".to_string(), |v| format!("{} mm³", v.round()))
         };
         let split = |(base, pieces): &(String, Vec<String>)| {
-            let pieces: Vec<&String> = pieces.iter().filter(|name| *name == base || cut.body(name).is_none_or(|b| !b.is_copy())).collect();
+            let pieces: Vec<&String> = pieces.iter().collect();
             let each = || pieces.iter().map(|name| format!("`{name}` ({})", volume(name))).collect::<Vec<_>>().join(", ");
             (pieces.len() > 1).then(|| format!("the cut split `{base}` into {} bodies: {}", pieces.len(), each()))
         };
