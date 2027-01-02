@@ -219,8 +219,9 @@ pub struct RunOut {
     /// How far the section reaches from the edge along each face: how far a concave edge's
     /// faces are moved out to back its fill.
     pub reach: f64,
-    /// How far in from the edge the blend's band runs on each of the edge's faces; `None` for a
-    /// face narrower than the band ([`plan_past_narrow_side`]).
+    /// How far in from the edge the blend's band runs on each of the edge's faces: the whole width
+    /// of a face narrower than the band ([`plan_past_narrow_side`]), where a pin can stand as well
+    /// as on the other (tangency-labs/solidcraft#46313). `None` where the run-out has no band.
     pub bands: [Option<f64>; 2],
     /// The tolerance the points are found within: a billionth of the part's size.
     pub tolerance: f64,
@@ -233,7 +234,8 @@ pub struct RunOut {
     /// ([`plan_past_swallowed_strip`]).
     pub takes: Option<Takes>,
     /// The faces its picks end on, each pick's start and end, for a strip's blends whose
-    /// volume is not known ([`plan_past_overlapping_strips`]).
+    /// volume is not known ([`plan_past_overlapping_strips`]), and for a chamfer that keeps the foot
+    /// of a step ([`plan_past_narrow_side`]).
     pick_ends: [Option<[PickEnd; 2]>; 2],
     /// How near an end face's plane a vertex is on it ([`Takes::on_end`]).
     on_end: f64,
@@ -510,6 +512,34 @@ pub struct BandFace {
 }
 
 impl RunOut {
+    /// Whether the plan knows the faces the picks of this run-out end on: then it takes nothing
+    /// past them ([`Self::within_picks`], [`Self::pick_span`]).
+    #[must_use]
+    pub fn knows_its_ends(&self) -> bool {
+        matches!(self.pick_ends, [Some(_), _])
+    }
+
+    /// This run-out with its run from `from` to `to`, where an unpicked edge on its line stopped it
+    /// short ([`RunLimits::extent_for`]). It ends square there, as the prism does, and not on the face
+    /// its pick ends on.
+    #[must_use]
+    pub fn stopped_at(&self, [from, to]: [f64; 2]) -> Self {
+        let along = self.x.cross(self.y);
+        let mut run = Self { from, to, ..*self };
+        for end in run.pick_ends.iter_mut().flatten().flatten() {
+            let (at, out) = (end.at(), end.out());
+            let stopped = if out.dot(along) > 0.0 {
+                to < self.to
+            } else {
+                from > self.from
+            };
+            if stopped {
+                *end = PickEnd::Open { at, out };
+            }
+        }
+        run
+    }
+
     /// A convex cut from the original part has both ends of its picked
     /// edge among its corners. Even the point halfway to the arc can lie
     /// outside the material when the section runs far past a narrow side.
@@ -540,22 +570,34 @@ impl RunOut {
             })
     }
 
-    /// Where this run-out's one pick starts and ends along the prism, if both the flat faces it
-    /// ends on are square to it. `None` for a round that carries two picks, or where the faces are
-    /// not known or slant.
+    /// Where this run-out's one pick starts and ends along the prism, if the flat faces it ends on
+    /// are square to it: past an end that is open ([`PickEnd::Open`]) as far as the prism does.
+    /// `None` for a round that carries two picks, or where the faces are not known or slant.
     #[must_use]
     pub fn pick_span(&self) -> Option<[f64; 2]> {
-        let [Some([PickEnd::Flat(first), PickEnd::Flat(last)]), None] = self.pick_ends else {
+        let [Some(ends), None] = self.pick_ends else {
             return None;
         };
-        let ends = [first, last];
         let along = self.x.cross(self.y);
-        let square = |n: Vec3| (n.dot(along).abs() - 1.0).abs() <= ONE_PRISM_ANGLE;
-        if !ends.iter().all(|&(_, n)| square(n)) {
-            return None;
+        let (mut from, mut to) = (self.from, self.to);
+        for end in ends {
+            match end {
+                PickEnd::Flat((e, n)) => {
+                    let out = n.dot(along);
+                    if (out.abs() - 1.0).abs() > ONE_PRISM_ANGLE {
+                        return None;
+                    }
+                    let at = (e - self.origin).dot(along);
+                    if out > 0.0 {
+                        to = to.min(at);
+                    } else {
+                        from = from.max(at);
+                    }
+                }
+                PickEnd::Open { .. } => {}
+                PickEnd::Hole { .. } => return None,
+            }
         }
-        let [a, z] = ends.map(|(e, _)| (e - self.origin).dot(along));
-        let (from, to) = (a.min(z).max(self.from), a.max(z).min(self.to));
         (to - from > self.tolerance).then_some([from, to])
     }
 
@@ -2617,7 +2659,7 @@ fn past_holes(picks: &[PickOnLine], i: usize, tolerance: f64) -> Option<[PickEnd
     Some(own.ends.map(last))
 }
 
-/// What a strip's pick ends on.
+/// What a pick ends on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum PickEnd {
     /// A flat face.
@@ -2634,6 +2676,13 @@ enum PickEnd {
         axis: Vec3,
         /// The hole's radius.
         radius: f64,
+    },
+    /// Nothing the plan knows: the blend goes as far as its prism does.
+    Open {
+        /// The edge's end.
+        at: Point3,
+        /// The unit direction along the edge out of its end.
+        out: Vec3,
     },
 }
 
@@ -2670,7 +2719,7 @@ impl PickEnd {
     fn at(&self) -> Point3 {
         match *self {
             Self::Flat((e, _)) => e,
-            Self::Hole { at, .. } => at,
+            Self::Hole { at, .. } | Self::Open { at, .. } => at,
         }
     }
 
@@ -2678,7 +2727,7 @@ impl PickEnd {
     fn out(&self) -> Vec3 {
         match *self {
             Self::Flat((_, n)) => n,
-            Self::Hole { out, .. } => out,
+            Self::Hole { out, .. } | Self::Open { out, .. } => out,
         }
     }
 
@@ -2699,6 +2748,7 @@ impl PickEnd {
                 let d = p - origin;
                 (p - at).dot(out) <= on || ((d - axis * d.dot(axis)).length() - radius).abs() <= on
             }
+            Self::Open { .. } => true,
         }
     }
 }
@@ -3368,7 +3418,8 @@ fn chains(wedges: &[StraightWedge]) -> Vec<usize> {
 /// the air side of the floor's plane (no cut into the floor). A plan is made only where every
 /// edge is straight between flat faces and convex ([`straight_wedge`]); exactly one of its faces
 /// is narrower than the round's band, and that face's far side is one straight concave edge
-/// parallel to the edge spanning it, between flat faces ([`straight_wedge`] again); the edge's
+/// parallel to the edge spanning it, between flat faces ([`straight_wedge`] again; for a chamfer
+/// the foot can end in an inside corner too, as a pad's does); the edge's
 /// other face holds the round's contact line ([`holds_contact_line`]); the ball through the far
 /// edge leaves the narrow face only there (`keep_edges`), or the arc meets the floor's plane
 /// before the narrow face's line; and no two edges' sections come near each other.
@@ -3697,6 +3748,23 @@ fn far_side(
     into: Vec3,
     tolerance: f64,
 ) -> Result<Option<(StraightWedge, f64)>> {
+    far_side_read_by(straight_wedge, k, b, w, f, into, tolerance)
+}
+
+/// How a far side's wedge is read: [`straight_wedge`], or [`flat_wedge`], which takes the foot of a
+/// step that ends on what it stands on too: there the foot meets that of the step's end.
+type ReadWedge = fn(&Kernel, &mut Brep, EdgeId, f64) -> Result<Option<StraightWedge>>;
+
+/// [`far_side`], its wedge read by `read`.
+fn far_side_read_by(
+    read: ReadWedge,
+    k: &Kernel,
+    b: &mut Brep,
+    w: &StraightWedge,
+    f: FaceId,
+    into: Vec3,
+    tolerance: f64,
+) -> Result<Option<(StraightWedge, f64)>> {
     let length = (w.end - w.start).length();
     let mut far: Option<(StraightWedge, f64)> = None;
     let mut ties = 0usize;
@@ -3712,7 +3780,7 @@ fn far_side(
         {
             deepest = deepest.max((vertex::point(b, v)? - w.start).dot(into));
         }
-        let Some(ow) = straight_wedge(k, b, o, tolerance)? else {
+        let Some(ow) = read(k, b, o, tolerance)? else {
             continue;
         };
         if ow.along.cross(w.along).length() > ONE_PRISM_ANGLE.max(tolerance / length) {
@@ -3769,7 +3837,19 @@ fn straight_narrow_side(
     reach: f64,
     tolerance: f64,
 ) -> Result<Option<NarrowSide>> {
-    let NarrowSides::One(n, far, width) = narrow_sides(k, b, w, reach, tolerance)? else {
+    narrow_side_read_by(straight_wedge, k, b, w, reach, tolerance)
+}
+
+/// [`straight_narrow_side`], the far side's wedge read by `read`.
+fn narrow_side_read_by(
+    read: ReadWedge,
+    k: &Kernel,
+    b: &mut Brep,
+    w: &StraightWedge,
+    reach: f64,
+    tolerance: f64,
+) -> Result<Option<NarrowSide>> {
+    let NarrowSides::One(n, far, width) = narrow_sides(read, k, b, w, reach, tolerance)? else {
         return Ok(None);
     };
     if !far.concave {
@@ -4052,8 +4132,9 @@ enum NarrowSides {
     Both,
 }
 
-/// The [`NarrowSides`] of `w` blended `reach` in along its faces.
+/// The [`NarrowSides`] of `w` blended `reach` in along its faces, their far sides read by `read`.
 fn narrow_sides(
+    read: ReadWedge,
     k: &Kernel,
     b: &mut Brep,
     w: &StraightWedge,
@@ -4062,7 +4143,7 @@ fn narrow_sides(
 ) -> Result<NarrowSides> {
     let mut narrow = NarrowSides::Fits;
     for (i, (&face, &into)) in w.faces.iter().zip(&w.into).enumerate() {
-        let Some((ow, width)) = far_side(k, b, w, face, into, tolerance)? else {
+        let Some((ow, width)) = far_side_read_by(read, k, b, w, face, into, tolerance)? else {
             continue;
         };
         if width < reach - tolerance {
@@ -4077,8 +4158,10 @@ fn narrow_sides(
 
 /// Whether the equal chamfer `d` of `e`, a straight convex edge between flat faces, is wider
 /// than a face beside it: asked to keep the far edge, it then either ends on that edge
-/// ([`plan_past_narrow_side`]) or cuts past it. `false` for a chamfer that fits its faces, and
-/// for any other edge.
+/// ([`plan_past_narrow_side`]) or cuts past it. A face is narrower whose far side is, or that
+/// reaches nowhere as far in from the edge as the chamfer does, where no one edge is its far side:
+/// under a sloping top the foot runs askew to the edge. `false` for a chamfer that fits its faces,
+/// and for any other edge.
 ///
 /// # Errors
 /// The kernel's errors from the wedge, the topology walks and the bounding box.
@@ -4090,10 +4173,35 @@ pub fn chamfer_wider_than_a_face(k: &Kernel, b: &mut Brep, e: EdgeId, d: f64) ->
         return Ok(false);
     }
     let tolerance = (size * 1e-9).max(1e-9);
-    let Some(w) = straight_wedge(k, b, e, tolerance)? else {
+    // one that ends at a wall or in a corner too, where no chamfer keeps the far edge
+    let Some(w) = flat_wedge(k, b, e, tolerance)?.filter(|w| !w.concave) else {
         return Ok(false);
     };
-    Ok(!w.concave && !matches!(narrow_sides(k, b, &w, d, tolerance)?, NarrowSides::Fits))
+    if !matches!(
+        narrow_sides(flat_wedge, k, b, &w, d, tolerance)?,
+        NarrowSides::Fits
+    ) {
+        return Ok(true);
+    }
+    for (&face, &into) in w.faces.iter().zip(&w.into) {
+        let Some(regions) = regions_from_edge(k, b, &w, face, into, tolerance)? else {
+            continue;
+        };
+        // the control points hold the outline, so none that far in leaves no point of it there
+        let reaches = |s: &Seg2| {
+            s.spans().is_none_or(|spans| {
+                spans
+                    .iter()
+                    .flatten()
+                    .any(|&q| point_of(q).y >= d - tolerance)
+            })
+        };
+        let mut outlines = regions.iter().flat_map(|r| &r.outer.segs);
+        if !regions.is_empty() && !outlines.any(reaches) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// [`plan_past_narrow_side`] for one edge `w` chamfered `d` keeping the far edge (`plain` its
@@ -4102,6 +4210,13 @@ pub fn chamfer_wider_than_a_face(k: &Kernel, b: &mut Brep, e: EdgeId, d: f64) ->
 /// that far edge taken off. `None` where no face beside the edge is narrower than `d` with a
 /// straight concave far edge spanning it, the other face does not hold the contact line, or the
 /// chamfer would not lie within the wedge of the two faces.
+///
+/// The chamfer takes nothing past a flat face its edge ends on ([`RunOut::knows_its_ends`]): there
+/// a lower part of the step can go on, or other material stand within the prism. Past an end on any
+/// other face it runs on as far as the part does, but only where the far edge ends in no other
+/// inside corner: a pad on a plate, or a step that ends partway along it, has no plan unless its
+/// edge ends on a flat face at each end. What stands against the narrow face keeps its material, as
+/// on the other ([`RunOut::bands`]).
 fn chamfer_keeping_far_edge(
     k: &Kernel,
     b: &mut Brep,
@@ -4110,13 +4225,37 @@ fn chamfer_keeping_far_edge(
     d: f64,
     tolerance: f64,
 ) -> Result<Option<RunOut>> {
-    let Some(ns) = straight_narrow_side(k, b, w, d, tolerance)? else {
+    let mut side = straight_narrow_side(k, b, w, d, tolerance)?;
+    let runs_through = side.is_some();
+    if !runs_through {
+        side = narrow_side_read_by(flat_wedge, k, b, w, d, tolerance)?;
+    }
+    let Some(ns) = side else {
         return Ok(None);
     };
     if !kept_holds(k, b, w, &ns, d, tolerance)? {
         return Ok(None);
     }
-    Ok(chamfer_keeping_side(w, plain, d, &ns))
+    let Some(mut p) = chamfer_keeping_side(w, plain, d, &ns) else {
+        return Ok(None);
+    };
+    let mut ends =
+        [(w.start, -w.along), (w.end, w.along)].map(|(at, out)| PickEnd::Open { at, out });
+    for (end, v) in ends.iter_mut().zip(w.vertices) {
+        let Some(f) = end_face(b, w, v)? else {
+            continue;
+        };
+        if let Some(n) = plane_normal(k, b, f, tolerance)? {
+            let n = if n.dot(end.out()) < 0.0 { -n } else { n };
+            *end = PickEnd::Flat((end.at(), n));
+        }
+    }
+    if !runs_through && ends.iter().any(|e| matches!(e, PickEnd::Open { .. })) {
+        return Ok(None);
+    }
+    p.pick_ends = [Some(ends), None];
+    p.on_end = brep_zone_tol_3d(k, b, SmallTopoType::default()).max(tolerance);
+    Ok(Some(p))
 }
 
 /// The section of `w`'s chamfer of `d` keeping the far edge of its narrow side `ns` (`plain` its
@@ -4157,9 +4296,9 @@ pub(crate) fn chamfer_keeping_side(
         face_point: to3(face_mid) + along,
         reach: d.max(width),
         bands: if ns.n == 0 {
-            [None, Some(d)]
+            [Some(width), Some(d)]
         } else {
-            [Some(d), None]
+            [Some(d), Some(width)]
         },
         ..*plain
     })
