@@ -871,14 +871,16 @@ fn growing(
         }
     }
     let mut again = filled.clone_standing_for_self_keeping_definitions()?;
-    // (the shell of the filled body has its own second tries, which the offset alone has not)
-    k.flat_rims.take();
+    // (the shell of the filled body has its own second tries, which the offset alone has not. One
+    // that was refused can have ended a rim square, and the next one keeps it: solidcraft#46125)
     let SimpleShell {
         shell,
         seams,
         sharp_inside,
+        flat_rim,
     } = shell_brep_simple_reporting(k, &filled, options, &kept)?;
-    if k.flat_rims.take() && dome {
+    k.flat_rims.take();
+    if flat_rim && dome {
         return Ok(None);
     }
     let mut hollow = privately(k, |k| boolean_difference(k, filled, shell))?;
@@ -922,6 +924,7 @@ fn growing(
         shell: made,
         seams,
         sharp_inside,
+        flat_rim,
     }))
 }
 
