@@ -5652,7 +5652,7 @@ M30
         let progress = Arc::new(Progress::default());
         let failure = compute_sheet_batch(session.scratch_as_shown(), &batch, None, &progress).err().unwrap();
         assert!(failure.text.contains("0 of 2") && failure.text.contains("destination already exists"), "{}", failure.text);
-        assert_eq!(failure.partial_result, Some(json!({"exports": [], "outside_sheet": []})), "no sheet was committed");
+        assert_eq!(failure.partial_result, Some(json!({"exports": [], "outside_sheet": [], "other_configuration": []})), "no sheet was committed");
         assert!(!h.dir.join("2.png").exists(), "a known conflict stops the batch before the first file");
         assert_eq!(std::fs::read(&kept).unwrap(), b"existing file");
         std::fs::remove_file(&kept).unwrap();
@@ -5712,7 +5712,77 @@ M30
             assert_eq!(response["error"], original_error);
             assert!(response.get("result").is_none());
             assert_batch_replies(&response["partial_result"], &written, &findings);
-            assert_eq!(h.app.status.as_ref().unwrap().0, format!("{original_error} Objects outside the sheet: 1."));
+            // The refusal has no full stop of its own, so it gets one before the next sentence.
+            let ended = if cancel { original_error } else { format!("{original_error}.") };
+            assert_eq!(h.app.status.as_ref().unwrap().0, format!("{ended} Objects outside the sheet: 1."));
+        }
+    }
+
+    /// A batch lists, and its status says, that a sheet it wrote has the mass of another configuration than
+    /// it shows, also when a later sheet can't be written (#43638). Here the first sheet shows `Thin`,
+    /// which isn't active, and the second the design as it is. A refusal of the second with no full stop
+    /// gets that of the language before the next sentence, and one that ends its line doesn't get a second.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_selected_sheet_batch_says_when_a_sheet_is_of_another_configuration() {
+        const REFUSED: &str = "synthetic export refusal";
+        const LINE: &str = "synthetic export refusal.\n";
+        for (refusal, language, stop) in [(None, "en", ""), (Some(REFUSED), "en", "."), (Some(REFUSED), "ja", "。"), (Some(LINE), "en", "")] {
+            let refused = refusal.is_some();
+            let mut h = crate::scenario::Harness::new();
+            let _language = solidcraft_ui_text::scope(language);
+            let mut session = Session::default();
+            for (command, params) in crate::drawing_workspace::export::tests::thick_and_thin() {
+                session.execute(command, &params).unwrap();
+            }
+            session.execute("drawing.create", &json!({})).unwrap();
+            session.execute("drawing.sheet.add", &json!({"name": "As it is"})).unwrap();
+            let drawing = session.drawing("test").unwrap();
+            let (id, sheets) = (drawing.id, drawing.sheets.iter().map(|sheet| sheet.id).collect::<Vec<_>>());
+            for (sheet, configuration) in sheets.iter().zip(["Thin", "active"]) {
+                let sheet = solidcraft_engine::doc::ids::encode(*sheet);
+                let base = json!({"view": "front", "sheet": sheet, "scale": "1:2", "configuration": configuration});
+                session.execute("drawing.view.base", &base).unwrap();
+                session.execute("drawing.table.add", &json!({"sheet": sheet, "kind": "parts_list"})).unwrap();
+            }
+            let checked = session.execute("drawing.check", &json!({})).unwrap();
+            let found: Vec<Value> = checked["findings"].as_array().unwrap().iter().filter(|f| f["kind"] == "other_configuration").cloned().collect();
+            let thin = solidcraft_engine::doc::ids::encode(sheets[0]);
+            assert!(found.len() == 2 && found.iter().all(|f| f["sheet"] == thin), "its title block and its parts list: {checked}");
+            let path = |name: &str| h.dir.join(name).to_string_lossy().into_owned();
+            let files = sheets.iter().copied().zip(["thin.svg", "as-it-is.svg"].map(path)).collect();
+            let batch = SheetBatch { drawing: id, format: "svg", files, stamp: None, lines: Default::default() };
+            if let Some(refusal) = refusal {
+                let second = batch.files[1].1.clone();
+                session.set_command_check(Some(Arc::new(move |id, params, _| {
+                    if id == "drawing.export" && params["path"].as_str() == Some(second.as_str()) {
+                        return Err(refusal.into());
+                    }
+                    Ok(())
+                })));
+            }
+            let progress = Arc::new(Progress::default());
+            let job = compute_sheet_batch(session, &batch, None, &progress);
+            assert_eq!(job.is_err(), refused);
+            let before = job.as_ref().err().map(|failure| failure.text.clone());
+            let response = land_batch_for_test(&mut h, &batch, job, progress);
+            let result = if refused { &response["partial_result"] } else { &response["result"] };
+            assert_eq!(result["exports"].as_array().unwrap().len(), if refused { 1 } else { 2 }, "{response}");
+            assert_eq!(result["other_configuration"], json!(found), "{response}");
+            assert_eq!(result["exports"][0]["other_configuration"], json!(found), "{response}");
+            let said = match before {
+                Some(error) => {
+                    assert!(error.ends_with(refusal.unwrap()), "{error:?}");
+                    let ended = format!("{}{stop}", error.trim_end());
+                    solidcraft_ui_text::format("drawing_export.status_other_configuration", &[("status", &ended)])
+                }
+                None => {
+                    let folder = h.dir.to_string_lossy().into_owned();
+                    let folder = crate::display_user_path(&folder);
+                    solidcraft_ui_text::format("ui.drawing_export.saved_other_configuration", &[("path", folder)])
+                }
+            };
+            assert_eq!(h.app.status.as_ref().unwrap().0, said);
         }
     }
 

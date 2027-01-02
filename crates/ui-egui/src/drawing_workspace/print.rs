@@ -211,6 +211,43 @@ mod tests {
         }
     }
 
+    /// A title block with the mass of another configuration than its sheet shows: the PDF still opens,
+    /// and the status says so after the note about printing at actual size, on the desktop and in a
+    /// browser (#43638).
+    #[test]
+    fn print_says_when_the_title_block_is_of_another_configuration() {
+        for desktop in [true, false] {
+            let mut h = Harness::new();
+            super::super::export::tests::a_sheet_of_thin(&mut h);
+            let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+            let seen = opened.clone();
+            if desktop {
+                h.app.services.open_path = Some(Box::new(move |path| {
+                    seen.lock().unwrap().push(path.to_string());
+                    Ok(())
+                }));
+            } else {
+                h.app.services.open_path = None;
+                h.app.services.open_bytes = Some(Box::new(move |name, _, bytes| {
+                    assert!(bytes.starts_with(b"%PDF-"));
+                    seen.lock().unwrap().push(name.to_string());
+                    Ok(())
+                }));
+            }
+            start(&mut h.app);
+            wait(&mut h);
+            let paths = opened.lock().unwrap().clone();
+            assert_eq!(paths.len(), 1, "desktop {desktop}: the PDF still opens: {paths:?}");
+            if desktop {
+                let _ = std::fs::remove_file(&paths[0]);
+                let _ = std::fs::remove_dir(std::path::Path::new(&paths[0]).parent().unwrap());
+            }
+            let said = h.app.status.as_ref().map(|s| s.0.clone()).unwrap_or_default();
+            assert!(said.starts_with(tr!("ui.drawing_print.opened")), "desktop {desktop}: {said}");
+            assert_eq!(said, solidcraft_ui_text::format("ui.drawing_print.opened_other_configuration", &[]), "desktop {desktop}");
+        }
+    }
+
     /// Presses Print's key (Ctrl+P) with the drawing open, in Design when `design` (the drawing
     /// still open) or else in Drawing: the drawing's two-page PDF is handed to the viewer once, the
     /// status says to print at actual size, and the workspace shown stays shown.
